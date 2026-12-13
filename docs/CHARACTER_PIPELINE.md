@@ -40,7 +40,7 @@ Targeted options are available when needed:
 |---|---|
 | `--actions-only` | Replace all nine generated actions |
 | `--swimming-poses` | Replace Idle, Swim, Turn_Left, Turn_Right and Dive |
-| `--swimmer-arms` | Apply or update the arm profile once per version. Version 2 shapes the shoulder cap, upper arm and forearm without changing joint positions or animation. |
+| `--swimmer-arms` | Apply or update the arm profile once per version. Version 3 rounds the lower biceps and softens the forearm taper for side views and turns. Joint positions and animation stay unchanged. |
 | `--repair-elbows` | Add elbow supports without replacing existing action channels |
 | `--repair-arms` | Update torso/arm weights and actions |
 | `--refine-silhouette` | Apply the recorded silhouette changes and refresh actions |

@@ -532,7 +532,8 @@ def original_arm_offset(point, center, x, height):
 def refine_swimmer_arms():
     """Shape the upper arm and forearm without moving joints or seams."""
     body = bpy.data.objects["Sabrina_Surface"]
-    if body.get("arm_profile_version", 1) >= 2:
+    version = body.get("arm_profile_version", 1)
+    if version >= 3:
         return
 
     # In the T-pose, lateral distance runs from shoulder to fingertips.
@@ -553,7 +554,7 @@ def refine_swimmer_arms():
             continue
         center = position((lateral, 0.002 - 0.006 * smooth(0.20, 0.30, x),
                            0.795 - 0.065 * (x - 0.1875)))
-        if not body.get("swimmer_arms"):
+        if version < 2 and not body.get("swimmer_arms"):
             offset = original_arm_offset(point, center, x, height)
             for key in keys:
                 key.data[i].co += offset
@@ -566,23 +567,33 @@ def refine_swimmer_arms():
         def muscle(start, peak, end):
             return smooth(start, peak, x) * (1 - smooth(peak, end, x))
 
-        # Build the outer shoulder only. Spare the axillary fold on overhead reaches.
-        cap = muscle(0.045, 0.088, 0.132) * smooth(0.786, 0.805, height)
-        biceps = muscle(0.093, 0.124, 0.181)
-        triceps = muscle(0.093, 0.122, 0.184)
-        forearm = muscle(0.19, 0.226, 0.284)
-        wrist = muscle(0.228, 0.281, 0.32)
         depth = (point - center).dot(front)
         radius = (point - center).dot(crown)
-        upper = 0.18 * triceps + (0.225 * biceps - 0.18 * triceps) * smooth(-0.04, 0.04, depth)
-        thickness = 0.085 * forearm + 0.065 * wrist
-        delta = front * depth * (0.18 * cap + upper + thickness)
-        delta += crown * radius * (0.20 * cap + 0.16 * biceps + 0.7 * thickness)
+        depth_scale = width_scale = 1.0
+        if version < 2:
+            # Build the outer shoulder only. Spare the axillary fold on overhead reaches.
+            cap = muscle(0.045, 0.088, 0.132) * smooth(0.786, 0.805, height)
+            biceps = muscle(0.093, 0.124, 0.181)
+            triceps = muscle(0.093, 0.122, 0.184)
+            forearm = muscle(0.19, 0.226, 0.284)
+            wrist = muscle(0.228, 0.281, 0.32)
+            upper = 0.18 * triceps + (0.225 * biceps - 0.18 * triceps) * smooth(-0.04, 0.04, depth)
+            thickness = 0.085 * forearm + 0.065 * wrist
+            depth_scale += 0.18 * cap + upper + thickness
+            width_scale += 0.20 * cap + 0.16 * biceps + 0.7 * thickness
+
+        # Round the narrow axis above the elbow that faces the camera mid-turn.
+        # Taper the forearm gradually into the wrist, leaving the palm unchanged.
+        lower_biceps = muscle(0.142, 0.168, 0.191)
+        forearm_taper = muscle(0.191, 0.247, 0.296)
+        width_scale *= 1 + 0.10 * lower_biceps + 0.05 * forearm_taper
+        depth_scale *= 1 + 0.075 * forearm_taper
+        delta = crown * radius * (width_scale - 1) + front * depth * (depth_scale - 1)
         for key in keys:
             key.data[i].co += delta
         body.data.vertices[i].co = keys[0].data[i].co
     body["swimmer_arms"] = True
-    body["arm_profile_version"] = 2
+    body["arm_profile_version"] = 3
 
 
 def refine_head(rig):
