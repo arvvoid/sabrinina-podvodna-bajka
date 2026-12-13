@@ -11,9 +11,10 @@ pub fn crystal_orbit(world: &World, seconds_behind: f32) -> CrystalOrbit {
         } else {
             1.0
         };
+    let scale = passage::scale(&world.sabrina);
     CrystalOrbit {
-        offset: v(1.2 * phase.cos(), 0.85 + 0.28 * (phase * 2.0).sin()),
-        depth: 0.7 + 0.85 * phase.sin(),
+        offset: v(1.2 * phase.cos(), 0.85 + 0.28 * (phase * 2.0).sin()) * scale,
+        depth: passage::depth(&world.sabrina) + (0.2 + 0.85 * phase.sin()) * scale,
     }
 }
 

@@ -129,7 +129,7 @@ pub fn player_swimming(world: &mut World, dt: f32, mut input: Input) {
             -1.2
         })
     .clamp(0.0, 1.0);
-    if moves::passage(sabrina) {
+    if passage::swim(sabrina) {
         return;
     }
     let normal = v(-input.movement.y, input.movement.x);
@@ -213,7 +213,10 @@ pub fn sabrina_pose(sabrina: &SabrinaEntity) -> SabrinaPose {
     if effort > 0.12 && sabrina.swimming.pitch < -0.3 && sabrina.motion.velocity.y < -0.5 {
         return SabrinaPose::Dive;
     }
-    if sabrina.maneuver.kind == moves::SwimMove::Pirouette {
+    if matches!(
+        sabrina.maneuver.kind,
+        moves::SwimMove::Pirouette | moves::SwimMove::Backflip | moves::SwimMove::Corkscrew(_)
+    ) {
         return SabrinaPose::Swim;
     }
     if sabrina.swimming.yaw.sin().abs() > 0.4 && effort > 0.15 {
@@ -249,16 +252,47 @@ pub fn sabrina_pose_phase(sabrina: &SabrinaEntity) -> f32 {
 pub fn sabrina_visual_yaw(sabrina: &SabrinaEntity) -> f32 {
     let yaw = sabrina.swimming.yaw;
     // Cosine mirrors the camera-facing bias continuously instead of flipping it.
-    yaw - std::f32::consts::FRAC_PI_6 * yaw.cos() - sabrina.maneuver.spin()
+    let normal = yaw - std::f32::consts::FRAC_PI_6 * yaw.cos();
+    passage::yaw(sabrina, normal) - sabrina.maneuver.spin()
+}
+
+pub fn visual_pitch(s: &SabrinaEntity) -> f32 {
+    s.swimming.pitch + s.maneuver.flip()
 }
 
 /// Open the arms around the tilted torso during the turn. Use the same
 /// model-space rotation for the skin and the contact samples.
 pub fn arm_rotation(s: &SabrinaEntity, left: bool) -> ([f32; 3], f32) {
-    if s.maneuver.kind == moves::SwimMove::Pirouette && sabrina_pose(s) == SabrinaPose::Swim {
+    if matches!(
+        s.maneuver.kind,
+        moves::SwimMove::Pirouette | moves::SwimMove::Backflip | moves::SwimMove::Corkscrew(_)
+    ) && sabrina_pose(s) == SabrinaPose::Swim
+    {
         let tilt = 35.0_f32.to_radians();
         let sweep = (std::f32::consts::PI * s.maneuver.progress).sin().powi(2);
-        let reach = if left { 32.0_f32 } else { -44.0_f32 };
+        let reach: f32 = match s.maneuver.kind {
+            moves::SwimMove::Backflip => {
+                if left {
+                    16.0
+                } else {
+                    -16.0
+                }
+            }
+            moves::SwimMove::Corkscrew(_) => {
+                if left {
+                    -10.0
+                } else {
+                    10.0
+                }
+            }
+            _ => {
+                if left {
+                    32.0
+                } else {
+                    -44.0
+                }
+            }
+        };
         return ([tilt.sin(), -tilt.cos(), 0.0], reach.to_radians() * sweep);
     }
     sabrina_cast_rotation(s)
@@ -286,9 +320,11 @@ pub fn sabrina_cast_rotation(sabrina: &SabrinaEntity) -> ([f32; 3], f32) {
     };
     let direction = direction.unit();
     let yaw = sabrina_visual_yaw(sabrina);
-    // Undo the actor's yaw, then pitch, to express the spell aim in model space.
-    let local_xy = v(direction.x * yaw.cos(), direction.y).rotate(-sabrina.swimming.pitch);
-    let local_z = direction.x * yaw.sin();
+    // Undo yaw, pitch and roll to express the spell aim in model space.
+    let local_xy = v(direction.x * yaw.cos(), direction.y).rotate(-visual_pitch(sabrina));
+    let yz = v(local_xy.y, direction.x * yaw.sin()).rotate(-sabrina.maneuver.roll());
+    let local_xy = v(local_xy.x, yz.x);
+    let local_z = yz.y;
     // The authored reach points along +X; its cross product with the aim gives
     // the correction axis. Parallel aims need a stable fallback axis.
     let perpendicular_length = (local_xy.y * local_xy.y + local_z * local_z).sqrt();

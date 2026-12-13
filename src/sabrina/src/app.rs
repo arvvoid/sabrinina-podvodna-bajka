@@ -393,9 +393,30 @@ pub fn input(
             tap = direction;
         }
     }
+    use sim::moves::Trick;
+    let chord = |direction: Vec2| {
+        if direction.y.abs() >= direction.x.abs() {
+            if direction.y > 0.0 {
+                Trick::Arch
+            } else {
+                Trick::Sweep
+            }
+        } else if direction.x < 0.0 {
+            Trick::RollLeft
+        } else {
+            Trick::RollRight
+        }
+    };
     let shifts = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
-    let mut arch = (keys.any_pressed(shifts) && tap == Vec2::Y)
-        || (keys.any_just_pressed(shifts) && movement.y > 0.0);
+    let mut trick = if keys.just_pressed(KeyCode::KeyR) {
+        Some(Trick::Backflip)
+    } else if keys.any_pressed(shifts) && tap != Vec2::ZERO {
+        Some(chord(tap))
+    } else if keys.any_just_pressed(shifts) && movement != Vec2::ZERO {
+        Some(chord(movement))
+    } else {
+        None
+    };
     if let Some(pad) = hints.active.and_then(|entity| pads.get(entity).ok()) {
         let stick = pad.left_stick();
         // Re-arm only after returning to neutral. Holding or rotating the
@@ -409,9 +430,16 @@ pub fn input(
             } else {
                 Vec2::Y * stick.y.signum()
             };
-            arch |= tap == Vec2::Y && pad.pressed(GamepadButton::North);
+            if pad.pressed(GamepadButton::North) {
+                trick = Some(chord(tap));
+            }
         }
-        arch |= stick.y > 0.55 && pad.just_pressed(GamepadButton::North);
+        if stick.length() > 0.55 && pad.just_pressed(GamepadButton::North) {
+            trick = Some(chord(stick));
+        }
+        if pad.just_pressed(GamepadButton::LeftTrigger) {
+            trick = Some(Trick::Backflip);
+        }
         if stick.length() > 0.2 {
             movement += stick * ((stick.length() - 0.2) / 0.8 / stick.length());
         }
@@ -466,7 +494,7 @@ pub fn input(
     if tap != Vec2::ZERO {
         pending.0.tap = sim::v(tap.x, tap.y);
     }
-    pending.0.arch |= arch;
+    pending.0.trick = trick.or(pending.0.trick);
     pending.0.cast |= cast;
     pending.0.wave |= wave;
     pending.0.wave_held = wave_held;
@@ -537,7 +565,7 @@ fn tick(
     }
     // Consume one-shot actions once, even when a rendered frame runs several ticks.
     pending.0.tap = sim::V2::default();
-    pending.0.arch = false;
+    pending.0.trick = None;
     pending.0.cast = false;
     pending.0.wave = false;
     pending.0.toggle_song = false;

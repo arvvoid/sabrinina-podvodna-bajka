@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Luka Dežulović
 // SPDX-License-Identifier: Apache-2.0
-use reef_sim::{moves::SwimMove, *};
+use reef_sim::{
+    moves::{SwimMove, Trick},
+    *,
+};
 
 const DT: f32 = 1.0 / 60.0;
 
@@ -92,7 +95,7 @@ fn rising_turn_opens_arms_and_respects_reduced_motion() {
 fn arch_requires_proximity_and_never_sweeps_across_the_foreground() {
     let mut world = World::default();
     let enter = Input {
-        arch: true,
+        trick: Some(Trick::Arch),
         ..Input::default()
     };
     step(&mut world, DT, enter);
@@ -105,7 +108,7 @@ fn arch_requires_proximity_and_never_sweeps_across_the_foreground() {
     step(&mut world, DT, enter);
     assert!(world.sabrina.maneuver.passing());
     let mut crossed = false;
-    for _ in 0..110 {
+    for _ in 0..(passage::DURATION / DT) as usize + 8 {
         let previous = world.clone();
         let during = world.sabrina.maneuver.passing();
         step(
@@ -119,11 +122,16 @@ fn arch_requires_proximity_and_never_sweeps_across_the_foreground() {
             },
         );
         let shown = presentation::interpolate(&previous, &world, 0.5);
-        assert!(shown.sabrina.motion.pos.x.abs() > 8.);
-        assert!(shown.crystal.motion.pos.x.abs() > 7.);
-        if previous.sabrina.motion.pos.x < 0. && world.sabrina.motion.pos.x > 0. {
-            crossed = true;
-            assert!(shown.sabrina.maneuver.depth_fraction() > 0.99);
+        let s = &shown.sabrina;
+        let depth = passage::depth(s);
+        assert!(depth > -24.0 && passage::scale(s) > 0.35);
+        assert!((s.motion.pos - previous.sabrina.motion.pos).length() < 0.3);
+        assert!((depth - passage::depth(&previous.sabrina)).abs() < 0.5);
+        assert!((shown.crystal.motion.pos - s.motion.pos).length() < 2.0);
+        assert!((shown.crystal.magic.depth - depth).abs() < 1.2);
+        if s.motion.pos.x.abs() < 8. {
+            assert!(depth < -20.);
+            crossed |= s.motion.pos.x.abs() < 0.15;
         }
         assert_eq!(world.crystal.magic.state, Spell::Resting);
         assert!(!world.sabrina.song.active && !world.sabrina.wave.active);
@@ -131,4 +139,147 @@ fn arch_requires_proximity_and_never_sweeps_across_the_foreground() {
     assert!(crossed);
     assert!(!world.sabrina.maneuver.passing());
     assert!((world.sabrina.motion.pos - v(10., 9.)).length() < 0.5);
+}
+
+#[test]
+fn acrobatics_turn_once_then_release_control() {
+    for trick in [Trick::Backflip, Trick::RollLeft, Trick::RollRight] {
+        let mut world = World::default();
+        world.sabrina.motion.pos = v(0., 8.);
+        let start = world.sabrina.motion.pos;
+        let mut peak = 0.0_f32;
+        for i in 0..80 {
+            step(
+                &mut world,
+                DT,
+                Input {
+                    trick: (i == 0).then_some(trick),
+                    ..Input::default()
+                },
+            );
+            let m = world.sabrina.maneuver;
+            let turn = match trick {
+                Trick::Backflip => m.flip(),
+                Trick::RollLeft => -m.roll(),
+                _ => m.roll(),
+            };
+            assert!((0.0..=std::f32::consts::TAU).contains(&turn));
+            peak = peak.max(turn);
+            for part in sabrina_body(&world.sabrina) {
+                assert!(part.a.length().is_finite() && part.b.length().is_finite());
+            }
+        }
+        assert!(peak > 6.25);
+        assert_eq!(world.sabrina.maneuver.kind, SwimMove::Free);
+        let travel = world.sabrina.motion.pos - start;
+        match trick {
+            Trick::Backflip => assert!(travel.y > 1.0),
+            Trick::RollLeft => assert!(travel.x < -3.0),
+            _ => assert!(travel.x > 3.0),
+        }
+        world.settings.reduced_motion = true;
+        coast(&mut world, 60);
+        step(
+            &mut world,
+            DT,
+            Input {
+                trick: Some(trick),
+                ..Input::default()
+            },
+        );
+        assert!(matches!(world.sabrina.maneuver.kind, SwimMove::Dash(_)));
+    }
+}
+
+#[test]
+fn sweep_gently_pushes_a_group_behind_the_tail_once() {
+    for facing in [1.0, -1.0] {
+        let mut world = World::default();
+        world.sabrina.motion.pos = v(0., 10.);
+        world.sabrina.swimming.facing = facing;
+        world.sabrina.swimming.yaw = if facing < 0.0 {
+            -std::f32::consts::PI
+        } else {
+            0.0
+        };
+        step(
+            &mut world,
+            DT,
+            Input {
+                trick: Some(Trick::Sweep),
+                ..Input::default()
+            },
+        );
+        while world.sabrina.maneuver.progress + DT / 0.72 < 0.55 {
+            coast(&mut world, 1);
+        }
+        let base = sabrina_body(&world.sabrina)[7].b;
+        let behind = (base - world.sabrina.motion.pos).unit();
+        let side = v(-behind.y, behind.x);
+        for (i, offset) in [
+            behind * 1.6,
+            behind * 1.3 + side * 1.4,
+            behind * 1.3 - side * 1.4,
+            behind * 5.,
+            behind * (-5.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let fish = &mut world.fish[i];
+            fish.life.active = true;
+            fish.motion.pos = base + offset;
+            fish.motion.direction = behind;
+        }
+        coast(&mut world, 1);
+        for fish in &world.fish[..3] {
+            let speed = fish.contact.impulse.dot(behind);
+            assert!(speed > 0.3 && speed < 3.5, "{speed}");
+            assert_eq!(fish.rescue.wave_flow, 0.);
+        }
+        assert_eq!(world.fish[3].contact.impulse, V2::default());
+        assert_eq!(world.fish[4].contact.impulse, V2::default());
+        let impulse = world.fish[0].contact.impulse.length();
+        coast(&mut world, 1);
+        assert!(world.fish[0].contact.impulse.length() < impulse);
+        assert_eq!(world.points.score, 0);
+        assert_eq!(world.sabrina.wave.cooldown, 0.);
+    }
+}
+
+#[test]
+fn passage_turns_smoothly_from_both_sides_of_the_opening() {
+    for facing in [-1.0, 1.0] {
+        for start in [v(-14.6, 7.), v(-8.4, 7.), v(-11.5, 4.), v(-11.5, 10.)] {
+            let mut world = World::default();
+            let s = &mut world.sabrina;
+            s.motion.pos = start;
+            s.swimming.facing = facing;
+            s.swimming.yaw = if facing < 0.0 {
+                -std::f32::consts::PI
+            } else {
+                0.0
+            };
+            let mut previous = sabrina_visual_yaw(s);
+            for frame in 0..(passage::DURATION / DT) as usize + 2 {
+                step(
+                    &mut world,
+                    DT,
+                    Input {
+                        trick: (frame == 0).then_some(Trick::Arch),
+                        ..Input::default()
+                    },
+                );
+                let s = &world.sabrina;
+                let yaw = sabrina_visual_yaw(s);
+                let delta = yaw - previous;
+                assert!(
+                    delta.sin().atan2(delta.cos()).abs() < 0.16,
+                    "{frame}: {delta}"
+                );
+                previous = yaw;
+            }
+            assert!((world.sabrina.motion.pos - passage::EXIT).length() < 0.3);
+        }
+    }
 }

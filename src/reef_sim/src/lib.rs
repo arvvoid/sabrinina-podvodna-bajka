@@ -21,6 +21,7 @@ pub mod jellyfish;
 
 pub mod magic;
 pub mod moves;
+pub mod passage;
 
 pub mod player;
 

@@ -114,7 +114,18 @@ The game supports keyboard, mouse and controllers. It automatically changes the 
 
 Double-tap a direction (WASD or arrows) within 0.3 seconds to dash. Double-tap Up for a rising pirouette. On a controller, flick the left stick twice, returning it to neutral between flicks. Reduced motion turns the pirouette into an upward dash.
 
-Near the left rock arch, press Shift + Up (or Shift + W) to swim through the opening and emerge at the right ruins. On a controller, hold the stick up and press Y on Xbox or △ on PlayStation. A prompt appears when the passage is available. Finish your current spell first. Sabrina passes behind the reef for 1.65 seconds, out of contact with the fish and jellyfish.
+### Acrobatic moves
+
+| Move | Keyboard | Xbox / PlayStation |
+|---|---|---|
+| Corkscrew | Shift + Left or Right (A or D) | Y / △ + left or right stick direction |
+| Backflip | R | LB / L1 |
+| Tail sweep | Shift + Down (S) | Y / △ + stick down |
+| Reef passage | Shift + Up (W) | Y / △ + stick up |
+
+The tail sweep gently pushes nearby fish behind Sabrina in a fan. It costs no magic and leaves jellyfish alone. With reduced motion enabled, the corkscrew and backflip become directional dashes.
+
+To cross the reef, finish your current spell and swim near the left rock arch. When the prompt appears, use the reef passage move. Sabrina swims behind the rock and between the right columns, returning to the foreground after 5.4 seconds. Fish and jellyfish stay on the foreground plane during the crossing.
 
 You can also activate the three abilities directly from the icons at the bottom of the screen. Their cooldowns and remaining energy are displayed there.
 

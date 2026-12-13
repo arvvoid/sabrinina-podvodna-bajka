@@ -28,11 +28,7 @@ pub fn interpolate(previous: &World, current: &World, alpha: f32) -> World {
     out.session.time = mix(previous.session.time, current.session.time, t);
     let a = &previous.sabrina;
     let b = &mut out.sabrina;
-    let crossed = a.maneuver.passing()
-        && b.maneuver.passing()
-        && a.maneuver.progress < 0.5
-        && b.maneuver.progress >= 0.5;
-    if a.id == b.id && !crossed {
+    if a.id == b.id {
         if a.maneuver.kind == b.maneuver.kind {
             b.maneuver.progress = mix(a.maneuver.progress, b.maneuver.progress, t);
         }
@@ -81,7 +77,7 @@ pub fn interpolate(previous: &World, current: &World, alpha: f32) -> World {
     }
     let a = &previous.crystal;
     let b = &mut out.crystal;
-    if !crossed && a.id == b.id && a.magic.state == b.magic.state {
+    if a.id == b.id && a.magic.state == b.magic.state {
         b.motion = motion(a.motion, b.motion, t);
         b.magic.time = mix(a.magic.time, b.magic.time, t);
         b.magic.depth = mix(a.magic.depth, b.magic.depth, t);

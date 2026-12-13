@@ -557,7 +557,8 @@ fn actors(
                     0.5,
                 );
                 next.rotation = Quat::from_rotation_y(sim::sabrina_visual_yaw(s))
-                    * Quat::from_rotation_z(s.swimming.pitch);
+                    * Quat::from_rotation_z(sim::visual_pitch(s))
+                    * Quat::from_rotation_x(s.maneuver.roll());
                 let pulse = if s.vitality.invulnerable > 0.0 {
                     0.94 + 0.06 * (t * 5.0).sin()
                 } else {
@@ -565,23 +566,10 @@ fn actors(
                 };
                 next.scale = Vec3::splat(pulse);
                 if s.maneuver.passing() {
-                    let depth = s.maneuver.depth_fraction();
-                    let entering = s.maneuver.progress < 0.5;
-                    // The camera is orthographic. Shrink into the opening,
-                    // concealing the switch between reefs at maximum depth.
-                    next.translation.z -= 25.0 * depth;
-                    let fade = ((1.0 - depth) / 0.12).min(1.0);
-                    next.scale *= (-depth).exp() * fade.max(0.01);
-                    show = fade > 0.01;
-                    let yaw = sim::sabrina_visual_yaw(s);
-                    let toward = if entering {
-                        std::f32::consts::FRAC_PI_2
-                    } else {
-                        -std::f32::consts::FRAC_PI_2
-                    };
-                    let delta = (toward - yaw).sin().atan2((toward - yaw).cos());
-                    next.rotation = Quat::from_rotation_y(yaw + delta * depth * motion)
-                        * Quat::from_rotation_z(s.swimming.pitch);
+                    // Keep the entire swimmer visible to the depth buffer.
+                    // Only the actual rock and columns should occlude her.
+                    next.translation.z = sim::passage::depth(s);
+                    next.scale *= sim::passage::scale(s);
                 } else if let sim::moves::SwimMove::Dash(direction) = s.maneuver.kind {
                     let sweep = (s.maneuver.progress * std::f32::consts::PI).sin();
                     next.rotation *=
@@ -643,13 +631,14 @@ fn actors(
                 );
                 let charging = crystal.magic.state == sim::Spell::Charging;
                 // Reading screens are a pure swim performance, without magic.
-                show = !ui.screen.is_reading() && !rendered.0.sabrina.maneuver.passing();
+                show = !ui.screen.is_reading();
                 next.translation = Vec3::new(
                     crystal.motion.pos.x,
                     crystal.motion.pos.y,
                     crystal.magic.depth,
                 );
-                next.scale = Vec3::splat(if flying { 0.85 } else { 0.72 });
+                next.scale = Vec3::splat(if flying { 0.85 } else { 0.72 })
+                    * sim::passage::scale(&rendered.0.sabrina);
                 let orbit = t
                     * 0.9
                     * if preferences.reduced_motion {
@@ -1077,6 +1066,7 @@ fn lighting(
             // Reading screens choreograph real reef occlusion instead.
             if ui.started
                 && reveal
+                && !rendered.0.sabrina.maneuver.passing()
                 && !ui.screen.is_reading()
                 && options.capture.as_deref() != Some("occlusion-solid")
             {
@@ -1190,7 +1180,9 @@ fn crystal_light(
     let crystal = &rendered.0.crystal;
     let charging = crystal.magic.state == sim::Spell::Charging;
     let burst = crystal.magic.state == sim::Spell::Burst;
-    let ready = rendered.0.sabrina.cooldown <= 0.0 && !ui.screen.is_reading();
+    let ready = rendered.0.sabrina.cooldown <= 0.0
+        && !ui.screen.is_reading()
+        && !rendered.0.sabrina.maneuver.passing();
     for (mut light, mut t) in &mut lights {
         let translation = Vec3::new(
             crystal.motion.pos.x,

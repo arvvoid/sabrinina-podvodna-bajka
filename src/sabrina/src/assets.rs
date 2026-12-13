@@ -946,8 +946,8 @@ pub(crate) fn correct_bones(
             }
             let (arm_axis, arm_angle) = reef_sim::arm_rotation(s, name == "UpperArm_L");
             let angle = match name {
-                "Tail_1" => 0.30 * rest,
-                "Tail_2" => 0.10 * rest,
+                "Tail_1" => 0.30 * rest + s.maneuver.tail_bend(0),
+                "Tail_2" => 0.10 * rest + s.maneuver.tail_bend(1),
                 "Neck" => gaze * 0.35,
                 "Head" => gaze * 0.65,
                 "UpperArm_L" | "UpperArm_R" => arm_angle,

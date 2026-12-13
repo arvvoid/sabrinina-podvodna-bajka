@@ -73,7 +73,7 @@ fn closest(a: Capsule, b: Capsule) -> (V2, V2) {
     (a.a + d1 * sabrina, b.a + d2 * t)
 }
 
-fn impulse(fish: &mut FishEntity, change: V2, normal: V2) {
+pub(crate) fn impulse(fish: &mut FishEntity, change: V2, normal: V2) {
     fish.contact.impulse = fish.contact.impulse + change;
     let speed = fish.contact.impulse.length();
     if speed > 6.0 {
@@ -137,14 +137,19 @@ pub fn sabrina_palm_offset() -> f32 {
     crate::generated_contacts::PALM_OFFSET
 }
 
-pub fn sabrina_palm(sabrina: &SabrinaEntity) -> CrystalOrbit {
-    let [x, y, z] = arm_sample(sabrina, 6);
-    let xy = v(x, y).rotate(sabrina.swimming.pitch);
-    let yaw = sabrina_visual_yaw(sabrina);
+// Follow the same bank, pitch and yaw as the rendered skeleton.
+fn project(s: &SabrinaEntity, [x, y, z]: [f32; 3]) -> CrystalOrbit {
+    let yz = v(y, z).rotate(s.maneuver.roll());
+    let xy = v(x, yz.x).rotate(visual_pitch(s));
+    let yaw = sabrina_visual_yaw(s);
     CrystalOrbit {
-        offset: sabrina.motion.pos + v(xy.x * yaw.cos() + z * yaw.sin(), xy.y),
-        depth: 0.5 - xy.x * yaw.sin() + z * yaw.cos(),
+        offset: s.motion.pos + v(xy.x * yaw.cos() + yz.y * yaw.sin(), xy.y),
+        depth: 0.5 - xy.x * yaw.sin() + yz.y * yaw.cos(),
     }
+}
+
+pub fn sabrina_palm(sabrina: &SabrinaEntity) -> CrystalOrbit {
+    project(sabrina, arm_sample(sabrina, 6))
 }
 
 pub fn fish_body(fish: &FishEntity) -> Capsule {
@@ -158,11 +163,7 @@ pub fn fish_body(fish: &FishEntity) -> Capsule {
 }
 
 pub fn sabrina_body(sabrina: &SabrinaEntity) -> [Capsule; 16] {
-    let yaw = sabrina_visual_yaw(sabrina);
-    let point = |p: V2| {
-        let p = p.rotate(sabrina.swimming.pitch);
-        sabrina.motion.pos + v(p.x * yaw.cos(), p.y)
-    };
+    let point = |p: V2| project(sabrina, [p.x, p.y, 0.0]).offset;
     let shape = |a, b, r| cap(point(a), point(b), r);
     let mut body = [Capsule::default(); 16];
     body[0] = shape(v(0.82, 0.95), v(0.65, 0.72), 0.32);
@@ -192,6 +193,9 @@ pub fn sabrina_body(sabrina: &SabrinaEntity) -> [Capsule; 16] {
         * (1.0 - (speed * 2.0).clamp(0.0, 1.0));
     let mut end = v(0.0, 0.0);
     for i in 0..6 {
+        if i < 2 {
+            angle += sabrina.maneuver.tail_bend(i);
+        }
         angle += if i == 0 {
             0.30
         } else if i == 1 {
@@ -215,11 +219,7 @@ pub fn sabrina_body(sabrina: &SabrinaEntity) -> [Capsule; 16] {
         body[8 + side * 2] = shape(end, middle, 0.22);
         body[9 + side * 2] = shape(middle, edge, 0.20);
     }
-    let arm_point = |index| {
-        let [x, y, z] = arm_sample(sabrina, index);
-        let xy = v(x, y).rotate(sabrina.swimming.pitch);
-        sabrina.motion.pos + v(xy.x * yaw.cos() + z * yaw.sin(), xy.y)
-    };
+    let arm_point = |index| project(sabrina, arm_sample(sabrina, index)).offset;
     for side in 0..2 {
         body[12 + side * 2] = cap(arm_point(side * 3), arm_point(side * 3 + 1), 0.16);
         body[13 + side * 2] = cap(arm_point(side * 3 + 1), arm_point(side * 3 + 2), 0.14);

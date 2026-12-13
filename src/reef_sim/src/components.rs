@@ -331,7 +331,7 @@ pub enum ScoreFeedback {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Input {
     pub tap: V2,
-    pub arch: bool,
+    pub trick: Option<crate::moves::Trick>,
     pub movement: V2,
     pub cast: bool,
     pub toggle_song: bool,
