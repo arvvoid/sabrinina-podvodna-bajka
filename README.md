@@ -112,6 +112,10 @@ The game supports keyboard, mouse and controllers. It automatically changes the 
 | Pause | Escape | Start | Options |
 | Fullscreen | F11 | Settings | Settings |
 
+Double-tap a direction (WASD or arrows) within 0.3 seconds to dash. Double-tap Up for a rising pirouette. On a controller, flick the left stick twice, returning it to neutral between flicks. Reduced motion turns the pirouette into an upward dash.
+
+Near the left rock arch, press Shift + Up (or Shift + W) to swim through the opening and emerge at the right ruins. On a controller, hold the stick up and press Y on Xbox or △ on PlayStation. A prompt appears when the passage is available. Finish your current spell first. Sabrina passes behind the reef for 1.65 seconds, out of contact with the fish and jellyfish.
+
 You can also activate the three abilities directly from the icons at the bottom of the screen. Their cooldowns and remaining energy are displayed there.
 
 Holding Wave charges it, while pressing Crystal again shortly after hitting a jellyfish chains the attack.

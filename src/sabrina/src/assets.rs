@@ -944,13 +944,13 @@ pub(crate) fn correct_bones(
             if bone.name != name {
                 continue;
             }
-            let (cast_axis, cast_angle) = reef_sim::sabrina_cast_rotation(s);
+            let (arm_axis, arm_angle) = reef_sim::arm_rotation(s, name == "UpperArm_L");
             let angle = match name {
                 "Tail_1" => 0.30 * rest,
                 "Tail_2" => 0.10 * rest,
                 "Neck" => gaze * 0.35,
                 "Head" => gaze * 0.65,
-                "UpperArm_L" | "UpperArm_R" => cast_angle,
+                "UpperArm_L" | "UpperArm_R" => arm_angle,
                 _ => 0.0,
             };
             let axis = if name.starts_with("Tail") {
@@ -958,7 +958,7 @@ pub(crate) fn correct_bones(
             } else {
                 relative_rotation(e, bone.root, &set.p0(), &parents).inverse()
                     * if name.starts_with("UpperArm") {
-                        Vec3::from_array(cast_axis)
+                        Vec3::from_array(arm_axis)
                     } else {
                         Vec3::Z
                     }

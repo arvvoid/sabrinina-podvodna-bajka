@@ -4,7 +4,7 @@
 use crate::*;
 
 pub fn fish_swimming(world: &mut World, dt: f32) {
-    swim(world, dt, true);
+    swim(world, dt, !world.sabrina.maneuver.passing());
 }
 
 pub(crate) fn scenery_fish_swimming(world: &mut World, dt: f32) {

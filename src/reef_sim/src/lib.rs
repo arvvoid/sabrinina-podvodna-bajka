@@ -20,6 +20,7 @@ mod generated_contacts;
 pub mod jellyfish;
 
 pub mod magic;
+pub mod moves;
 
 pub mod player;
 
@@ -41,6 +42,8 @@ pub fn step(world: &mut World, mut dt: f32, input: Input) -> Events {
     }
     dt = dt.min(1.0 / 30.0);
     player::timers(world, dt);
+    let mut input = input;
+    moves::advance(world, dt, &mut input);
     player::song(world, dt, input, &mut events);
     player::player_swimming(world, dt, input);
     encounters::population_and_visits(world, dt, &mut events);

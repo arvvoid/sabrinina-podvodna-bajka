@@ -564,6 +564,29 @@ fn actors(
                     1.0
                 };
                 next.scale = Vec3::splat(pulse);
+                if s.maneuver.passing() {
+                    let depth = s.maneuver.depth_fraction();
+                    let entering = s.maneuver.progress < 0.5;
+                    // The camera is orthographic. Shrink into the opening,
+                    // concealing the switch between reefs at maximum depth.
+                    next.translation.z -= 25.0 * depth;
+                    let fade = ((1.0 - depth) / 0.12).min(1.0);
+                    next.scale *= (-depth).exp() * fade.max(0.01);
+                    show = fade > 0.01;
+                    let yaw = sim::sabrina_visual_yaw(s);
+                    let toward = if entering {
+                        std::f32::consts::FRAC_PI_2
+                    } else {
+                        -std::f32::consts::FRAC_PI_2
+                    };
+                    let delta = (toward - yaw).sin().atan2((toward - yaw).cos());
+                    next.rotation = Quat::from_rotation_y(yaw + delta * depth * motion)
+                        * Quat::from_rotation_z(s.swimming.pitch);
+                } else if let sim::moves::SwimMove::Dash(direction) = s.maneuver.kind {
+                    let sweep = (s.maneuver.progress * std::f32::consts::PI).sin();
+                    next.rotation *=
+                        Quat::from_rotation_x(0.35 * sweep * motion * (direction.x + direction.y));
+                }
                 if ui.screen.is_reading() {
                     let pose = crate::presentation::reading_pose(t);
                     next.translation.z = pose.position.z;
@@ -620,7 +643,7 @@ fn actors(
                 );
                 let charging = crystal.magic.state == sim::Spell::Charging;
                 // Reading screens are a pure swim performance, without magic.
-                show = !ui.screen.is_reading();
+                show = !ui.screen.is_reading() && !rendered.0.sabrina.maneuver.passing();
                 next.translation = Vec3::new(
                     crystal.motion.pos.x,
                     crystal.motion.pos.y,
@@ -734,7 +757,7 @@ fn effects(
     let resting = crystal.magic.state == sim::Spell::Resting;
     let burst = crystal.magic.state == sim::Spell::Burst;
     let charging = crystal.magic.state == sim::Spell::Charging;
-    let ready = s.cooldown <= 0.0 && !ui.screen.is_reading();
+    let ready = s.cooldown <= 0.0 && !ui.screen.is_reading() && !s.maneuver.passing();
     if flying {
         if !trail.flying {
             trail.points.fill(cp);

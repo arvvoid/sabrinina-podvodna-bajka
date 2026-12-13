@@ -95,11 +95,12 @@ pub fn jellyfish_and_contacts(world: &mut World, dt: f32, events: &mut Events) {
             jellyfish.behaviour.state,
             JellyState::Hungry | JellyState::Arriving | JellyState::Leaving
         ) {
-            let stinging = jelly_body(&jellyfish).iter().any(|&surface| {
-                sabrina_body(&world.sabrina)
-                    .iter()
-                    .any(|&part| contact_gap(surface, part) <= 0.0)
-            });
+            let stinging = !world.sabrina.maneuver.passing()
+                && jelly_body(&jellyfish).iter().any(|&surface| {
+                    sabrina_body(&world.sabrina)
+                        .iter()
+                        .any(|&part| contact_gap(surface, part) <= 0.0)
+                });
             if stinging {
                 for _ in 0..6 {
                     let mut correction = v(0.0, 0.0);

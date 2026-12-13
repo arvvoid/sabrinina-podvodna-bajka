@@ -2493,6 +2493,7 @@ fn reward_opacity(time: f32) -> f32 {
 }
 
 fn update(
+    hints: Res<Hints>,
     simulation: Res<Simulation>,
     ui: Res<SessionUi>,
     preferences: Res<Preferences>,
@@ -2634,6 +2635,17 @@ fn update(
             "notice" => {
                 if ui.notice_time > 0.0 {
                     ui.notice.clone()
+                } else if ui.screen == Screen::Playing
+                    && reef_sim::moves::arch_available(&simulation.0)
+                {
+                    tr(
+                        if hints.style == Style::Keyboard {
+                            "Arch keyboard"
+                        } else {
+                            "Arch controller"
+                        },
+                        language,
+                    )
                 } else {
                     String::new()
                 }

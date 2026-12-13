@@ -107,7 +107,7 @@ fn raw_arm_sample(sabrina: &SabrinaEntity, index: usize) -> [f32; 3] {
 
 fn arm_sample(sabrina: &SabrinaEntity, index: usize) -> [f32; 3] {
     let point = raw_arm_sample(sabrina, index);
-    let (axis, angle) = sabrina_cast_rotation(sabrina);
+    let (axis, angle) = arm_rotation(sabrina, index < 3);
     if angle == 0.0 {
         return point;
     }
@@ -280,7 +280,7 @@ fn bounds_overlap(a: Capsule, b: Capsule) -> bool {
 }
 
 pub fn soft_contacts(world: &mut World) {
-    contacts(world, true);
+    contacts(world, !world.sabrina.maneuver.passing());
 }
 
 pub(crate) fn scenery_fish_contacts(world: &mut World) {

@@ -504,6 +504,41 @@ def lengthen_tail(rig):
     rig["tail_length_scale"] = TAIL_LENGTH_SCALE
 
 
+def refine_swimmer_arms():
+    """Shape the relaxed T-pose around its existing joint line, once per mesh."""
+    body = bpy.data.objects["Sabrina_Surface"]
+    if body.get("swimmer_arms"):
+        return
+    indices = {i for face in body.data.polygons
+               if body.data.materials[face.material_index].name in
+               {"Sabrina_Part_3", "Sabrina_Part_4", "Sabrina_Part_5"}
+               for i in face.vertices}
+    # Longitudinal stations in source proportions. Keep the elbow crease,
+    # taper into the wrist, and leave the finger chains untouched.
+    profile = [(0.098, 0), (0.122, 0.10), (0.154, 0.16),
+               (0.1875, 0.055), (0.222, 0.135), (0.265, 0.10),
+               (0.294, 0.065), (0.33, 0.035), (0.36, 0)]
+    basis = body.data.shape_keys.key_blocks[0]
+    for i in indices:
+        point = basis.data[i].co.copy()
+        lateral = point.y / SCALE
+        x = abs(lateral)
+        height = (point.x * math.cos(TILT) + point.z * math.sin(TILT)) / SCALE + WAIST
+        if not (0.098 < x < 0.36 and 0.735 < height < 0.85):
+            continue
+        center = position((lateral, 0.002 - 0.006 * smooth(0.20, 0.30, x),
+                           0.795 - 0.065 * (x - 0.1875)))
+        for (start, a), (end, b) in zip(profile, profile[1:]):
+            if x <= end:
+                fullness = a + (b - a) * smooth(start, end, x)
+                break
+        delta = (point - center) * fullness * smooth(0.735, 0.78, height)
+        for key in body.data.shape_keys.key_blocks:
+            key.data[i].co += delta
+        body.data.vertices[i].co = basis.data[i].co
+    body["swimmer_arms"] = True
+
+
 def refine_head(rig):
     if rig.get("adult_head_refined"):
         return
@@ -609,6 +644,13 @@ def repair_elbows(rig):
 
 def main():
     arguments = sys.argv[sys.argv.index("--") + 1:]
+    if arguments == ["--swimmer-arms"]:
+        rig, = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
+        if rig.get("asset_id") != "sabrina" or not bpy.data.filepath:
+            raise RuntimeError("Open the maintained Sabrina source before shaping the arms")
+        refine_swimmer_arms()
+        bpy.ops.wm.save_as_mainfile(filepath=bpy.data.filepath)
+        return
     if arguments == ["--swimming-poses"]:
         rigs = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
         if len(rigs) != 1 or rigs[0].get("asset_id") != "sabrina" or not bpy.data.filepath:

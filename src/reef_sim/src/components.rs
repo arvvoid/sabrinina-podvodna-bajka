@@ -264,6 +264,7 @@ component!(SabrinaEntity {
         ..Motion::default()
     },
     vitality: Health = Health::default(),
+    maneuver: crate::moves::Maneuver = crate::moves::Maneuver::default(),
     swimming: Swimming = Swimming::default(),
     song: Song = Song::default(),
     wave: WaterWave = WaterWave::default(),
@@ -329,6 +330,8 @@ pub enum ScoreFeedback {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Input {
+    pub tap: V2,
+    pub arch: bool,
     pub movement: V2,
     pub cast: bool,
     pub toggle_song: bool,

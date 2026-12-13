@@ -350,6 +350,7 @@ fn update_clock(time: Res<Time>, mut ui: ResMut<SessionUi>) {
 }
 
 pub fn input(
+    mut stick_held: Local<bool>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
@@ -377,14 +378,40 @@ pub fn input(
     let mut wave = keys.just_pressed(KeyCode::KeyF) || mouse.just_pressed(MouseButton::Left);
     let mut wave_held = keys.pressed(KeyCode::KeyF) || mouse.pressed(MouseButton::Left);
     let mut cast = keys.just_pressed(KeyCode::Space) || mouse.just_pressed(MouseButton::Right);
-    let mut movement = Vec2::new(
-        (keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight)) as u8 as f32
-            - (keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft)) as u8 as f32,
-        (keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp)) as u8 as f32
-            - (keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown)) as u8 as f32,
-    );
+    let mut movement = Vec2::ZERO;
+    let mut tap = Vec2::ZERO;
+    for (letter, arrow, direction) in [
+        (KeyCode::KeyW, KeyCode::ArrowUp, Vec2::Y),
+        (KeyCode::KeyS, KeyCode::ArrowDown, Vec2::NEG_Y),
+        (KeyCode::KeyA, KeyCode::ArrowLeft, Vec2::NEG_X),
+        (KeyCode::KeyD, KeyCode::ArrowRight, Vec2::X),
+    ] {
+        if keys.pressed(letter) || keys.pressed(arrow) {
+            movement += direction;
+        }
+        if keys.just_pressed(letter) || keys.just_pressed(arrow) {
+            tap = direction;
+        }
+    }
+    let shifts = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
+    let mut arch = (keys.any_pressed(shifts) && tap == Vec2::Y)
+        || (keys.any_just_pressed(shifts) && movement.y > 0.0);
     if let Some(pad) = hints.active.and_then(|entity| pads.get(entity).ok()) {
         let stick = pad.left_stick();
+        // Re-arm only after returning to neutral. Holding or rotating the
+        // stick through a turn must never count as two flicks.
+        if stick.length() < 0.3 {
+            *stick_held = false;
+        } else if !*stick_held && stick.length() > 0.7 {
+            *stick_held = true;
+            tap = if stick.x.abs() > stick.y.abs() {
+                Vec2::X * stick.x.signum()
+            } else {
+                Vec2::Y * stick.y.signum()
+            };
+            arch |= tap == Vec2::Y && pad.pressed(GamepadButton::North);
+        }
+        arch |= stick.y > 0.55 && pad.just_pressed(GamepadButton::North);
         if stick.length() > 0.2 {
             movement += stick * ((stick.length() - 0.2) / 0.8 / stick.length());
         }
@@ -436,6 +463,10 @@ pub fn input(
         pending.0.movement = sim::v(p.x, p.y);
     }
     // UI consumes pointer clicks before tick so a button cannot also cast a crystal.
+    if tap != Vec2::ZERO {
+        pending.0.tap = sim::v(tap.x, tap.y);
+    }
+    pending.0.arch |= arch;
     pending.0.cast |= cast;
     pending.0.wave |= wave;
     pending.0.wave_held = wave_held;
@@ -505,6 +536,8 @@ fn tick(
         input.movement = sim::v(0.65, 0.0);
     }
     // Consume one-shot actions once, even when a rendered frame runs several ticks.
+    pending.0.tap = sim::V2::default();
+    pending.0.arch = false;
     pending.0.cast = false;
     pending.0.wave = false;
     pending.0.toggle_song = false;

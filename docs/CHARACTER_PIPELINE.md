@@ -38,6 +38,7 @@ Targeted options are available when needed:
 |---|---|
 | `--actions-only` | Replace all nine generated actions |
 | `--swimming-poses` | Replace Idle, Swim, Turn_Left, Turn_Right and Dive |
+| `--swimmer-arms` | Apply the tapered shoulder and arm profile once, preserving facial shape keys |
 | `--repair-elbows` | Add elbow supports without replacing existing action channels |
 | `--repair-arms` | Update torso/arm weights and actions |
 | `--refine-silhouette` | Apply the recorded silhouette changes and refresh actions |
