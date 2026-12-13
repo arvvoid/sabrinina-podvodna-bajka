@@ -12,7 +12,7 @@ import bpy
 import numpy as np
 from mathutils import Quaternion, Vector
 
-CLIPS = ("Idle", "Swim", "Turn_Left", "Turn_Right", "Sing", "Wave", "Hurt", "Throw", "Dive")
+CLIPS = ("Idle", "Swim", "Turn_Left", "Turn_Right", "Sing", "Wave", "Hurt", "Throw", "Dive", "Greeting")
 
 
 def elbow_sections(rig, body):
@@ -112,15 +112,23 @@ def main():
     previous_frame = bpy.context.scene.frame_current
     previous_subframe = bpy.context.scene.frame_subframe
     try:
+        # The close pass enters and leaves on the first beat of the gameplay glide.
+        rig.animation_data.action = bpy.data.actions["Swim"]
+        bpy.context.scene.frame_set(0)
+        glide = {b.name: b.rotation_quaternion.normalized() for b in rig.pose.bones}
         for name in CLIPS:
             rig.animation_data.action = bpy.data.actions[name]
             start, end = rig.animation_data.action.frame_range
-            if name in ("Idle", "Swim", "Turn_Left", "Turn_Right", "Dive"):
+            if name in ("Idle", "Swim", "Turn_Left", "Turn_Right", "Dive", "Greeting"):
                 check_swimming_joints(rig, name, start, end)
             ratios = []
             hands = []
             for frame in range(int(start), int(end) + 1):
                 bpy.context.scene.frame_set(int(frame), subframe=frame - int(frame))
+                if name == "Greeting" and frame in (start, end):
+                    for bone in rig.pose.bones:
+                        alignment = abs(glide[bone.name].dot(bone.rotation_quaternion.normalized()))
+                        assert alignment > 0.99999, f"Greeting/{frame}: glide mismatch at {bone.name}"
                 hands.append([rig.pose.bones[f"Hand_{side}"].tail.copy() for side in ("L", "R")])
                 if name in ("Idle", "Wave"):
                     palms = [
@@ -154,6 +162,11 @@ def main():
                         assert min(abs(p[side].y) for p in hands) > 0.70, "Gliding hands must clear the hip fins"
                     if name == "Dive":
                         assert min(p[side].x for p in hands) > 1.5, "Dive hands must reach forward"
+            if name == "Greeting":
+                assert end - start == 180, "Credits need six seconds at 30 fps"
+                assert hands[45][1].z > hands[0][1].z + 0.8, "Greeting must lift the right hand"
+                span = [(left - right).length for left, right in hands]
+                assert min(span[108], span[156]) > span[132] + 0.4, "Gather the arms for the spin"
             if name == "Throw":
                 assert hands[33][1].x - hands[24][1].x > 0.7, "Throw must extend at 1.1s release"
             if name == "Wave":

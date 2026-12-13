@@ -816,11 +816,13 @@ fn animate(
                     "Throw",
                     "Dive",
                 ];
-                (
-                    names[reef_sim::sabrina_pose(s) as usize],
-                    Some(reef_sim::sabrina_pose_phase(s)),
-                    1.0,
-                )
+                let clip = names[reef_sim::sabrina_pose(s) as usize];
+                let (clip, phase) = if ui.screen == Screen::Credits && !preferences.reduced_motion {
+                    crate::presentation::credits_clip(rendered.0.session.time, clip)
+                } else {
+                    (clip, reef_sim::sabrina_pose_phase(s))
+                };
+                (clip, Some(phase), 1.0)
             }
             Actor::Fish(i) => {
                 let f = &rendered.0.fish[i];
@@ -972,6 +974,7 @@ pub(crate) fn correct_bones(
 }
 
 fn facial_expression(
+    ui: Res<SessionUi>,
     rendered: Res<Presentation>,
     mut faces: Query<&mut MorphWeights, With<FacialRig>>,
 ) {
@@ -991,11 +994,15 @@ fn facial_expression(
             }
         })
         .fold(0.0_f32, f32::max);
+    let mut smile = 0.35 + 0.1 * (time * 0.63).sin();
+    if ui.screen == Screen::Credits {
+        smile += 0.45 * crate::presentation::credits_greeting(time);
+    }
     let sing = rendered.0.sabrina.song.strength * (0.45 + 0.2 * (time * 4.7).sin());
     for mut face in &mut faces {
         let weights = face.weights_mut();
         if weights.len() == 3 {
-            weights.copy_from_slice(&[blink, 0.35 + 0.1 * (time * 0.63).sin(), sing]);
+            weights.copy_from_slice(&[blink, smile, sing]);
         }
     }
 }

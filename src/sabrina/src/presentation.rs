@@ -100,6 +100,26 @@ fn smoothstep(start: f32, end: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// The close pass uses four strokes in six seconds. Fit another fifteen
+/// strokes into the rest of the route so every pass starts on the same beat.
+pub fn credits_clip(seconds: f32, swim: &'static str) -> (&'static str, f32) {
+    let elapsed = (seconds - 10.0).rem_euclid(READING_LOOP);
+    if elapsed < 6.0 {
+        ("Greeting", elapsed / 6.0)
+    } else {
+        (
+            swim,
+            ((elapsed - 6.0) * 15.0 / (READING_LOOP - 6.0)).fract(),
+        )
+    }
+}
+
+/// Settle the banking and brighten Sabrina's expression as she meets the viewer.
+pub fn credits_greeting(seconds: f32) -> f32 {
+    let s = seconds.rem_euclid(READING_LOOP);
+    smoothstep(10.0, 10.95, s) * (1.0 - smoothstep(12.25, 13.2, s))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReadingPose {
     pub position: Vec3,
@@ -235,6 +255,32 @@ pub fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credits_greeting_joins_the_swim_beat_on_every_pass() {
+        for pass in 0..3 {
+            let time = pass as f32 * READING_LOOP;
+            let (clip, phase) = credits_clip(time + READING_STILL, "Swim");
+            assert_eq!(clip, "Greeting");
+            assert!((phase - 0.25).abs() < 0.001);
+            assert_eq!(credits_greeting(time + READING_STILL), 1.0);
+            assert_eq!(credits_clip(time + 14.5, "Turn_Left").0, "Greeting");
+            assert_eq!(credits_clip(time + 16.5, "Turn_Left").0, "Turn_Left");
+            let beat = |t| {
+                let (clip, phase) = credits_clip(t, "Swim");
+                if clip == "Greeting" {
+                    (4.0 * phase).fract()
+                } else {
+                    phase
+                }
+            };
+            for join in [0.0, 10.0, 16.0] {
+                let t = time + join;
+                let step = (beat(t + 0.01) - beat(t - 0.01)).rem_euclid(1.0);
+                assert!((0.012..0.014).contains(&step));
+            }
+        }
+    }
 
     #[test]
     fn reading_route_is_smooth_closed_and_follows_the_choreography() {

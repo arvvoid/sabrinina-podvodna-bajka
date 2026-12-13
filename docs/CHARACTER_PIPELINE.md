@@ -4,7 +4,7 @@ Maintained Blender sources live in `art/`. They use packed textures and export t
 
 | Asset | Triangles | Bones | Clips |
 |---|---:|---:|---|
-| Sabrina | 60,125 | 90 | Idle, Swim, Turn_Left, Turn_Right, Sing, Wave, Hurt, Throw, Dive |
+| Sabrina | 60,125 | 90 | Idle, Swim, Turn_Left, Turn_Right, Sing, Wave, Hurt, Throw, Dive, Greeting |
 | Each of 13 fish | 7,800 | 6 | Idle, Swim |
 | Jellyfish | 9,520 | 28 | Pulse, Nibble, Drift |
 | Reef | 150,000 | — | — |
@@ -38,7 +38,8 @@ Targeted options are available when needed:
 
 | Option | Purpose |
 |---|---|
-| `--actions-only` | Replace all nine generated actions |
+| `--actions-only` | Replace all ten generated actions |
+| `--greeting` | Rebuild only the six-second Greeting action for the credits |
 | `--swimming-poses` | Replace Idle, Swim, Turn_Left, Turn_Right and Dive |
 | `--swimmer-arms` | Apply or update the arm profile once per version. Version 3 rounds the lower biceps and softens the forearm taper for side views and turns. Joint positions and animation stay unchanged. |
 | `--repair-elbows` | Add elbow supports without replacing existing action channels |
@@ -55,6 +56,8 @@ blender --background art/characters/sabrina.blend --python-exit-code 1 \
 ## Animation and contacts
 
 Clips animate in place. The simulation owns movement, turning and collision.
+
+The credits play `Greeting` from 10 to 16 seconds on each pass. Its four swim strokes match the glide at both ends. Edit the arm keys in `greeting_arm` in seconds from the start of the clip. The right palm waves first, then the hands draw in at the fastest point of the turn around frame 132. The route, spin and smile timing live in `presentation.rs`. Keep this presentation clip outside the nine gameplay contact tracks. Run `./tools/run.sh --capture-hr-credits` to check the close pass with the Croatian text.
 
 Keep the crystal release at frame 33 of the 48-frame Throw action, authored at 30 FPS. Casting corrections and exported contacts share the same 30-degree presentation yaw.
 

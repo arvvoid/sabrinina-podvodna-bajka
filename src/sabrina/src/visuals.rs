@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stage lighting, actor transforms and pooled effects sampled from presentation.
 use crate::{
-    app::{Options, SessionUi},
+    app::{Options, Screen, SessionUi},
     assets::{Actor, ActorVisual, CharacterSurface},
     presentation::Presentation,
     settings::Preferences,
@@ -580,10 +580,19 @@ fn actors(
                     next.translation.z = pose.position.z;
                     // The camera is orthographic, so depth alone does not change apparent size.
                     next.scale = Vec3::splat(pose.scale);
-                    next.rotation = Quat::from_rotation_y(
-                        sim::sabrina_visual_yaw(s) - pose.face * s.swimming.yaw.cos(),
-                    ) * Quat::from_rotation_z(s.swimming.pitch)
-                        * Quat::from_rotation_x(pose.bank * motion);
+                    let mut yaw = sim::sabrina_visual_yaw(s) - pose.face * s.swimming.yaw.cos();
+                    let mut bank = pose.bank;
+                    if ui.screen == Screen::Credits && !preferences.reduced_motion {
+                        // Apply the camera bias to steering alone. Applying it to the spin
+                        // would speed up and slow down the turn as she passes the viewer.
+                        let steering = s.swimming.yaw - pose.spin;
+                        yaw = s.swimming.yaw
+                            - (std::f32::consts::FRAC_PI_6 + pose.face) * steering.cos();
+                        bank *= 1.0 - 0.8 * crate::presentation::credits_greeting(t);
+                    }
+                    next.rotation = Quat::from_rotation_y(yaw)
+                        * Quat::from_rotation_z(s.swimming.pitch)
+                        * Quat::from_rotation_x(bank * motion);
                 }
             }
             Actor::Fish(i) => {
@@ -1126,6 +1135,8 @@ fn capture(
     }
     let deadline = if options.school || kind == "demo" || kind == "pose-stroke" {
         20.0
+    } else if ui.screen == Screen::Credits {
+        crate::presentation::READING_STILL
     } else {
         4.0
     };
@@ -1240,7 +1251,7 @@ mod tests {
     #[test]
     fn reading_restores_fish_roots_and_flying_crystal_trails() {
         use crate::{
-            app::{Screen, Simulation},
+            app::Simulation,
             presentation::{Previous, prepare},
         };
 

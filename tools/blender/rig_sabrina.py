@@ -34,6 +34,7 @@ CLIPS = {
     "Hurt": 48,
     "Throw": 48,
     "Dive": 54,
+    "Greeting": 180,  # Credits only, outside the simulation contact table.
 }
 FINGERS = ("Thumb", "Index", "Mid", "Ring", "Pinky")
 
@@ -328,20 +329,50 @@ def shoulder_motion(name, phase, sign, front):
             @ Quaternion(torso, -sign * math.radians(forward)))
 
 
-def animate_arms(rig, name, t):
+def greeting_arm(side, seconds, glide, wrist):
+    """Shoulder drop, forward swing and elbow flexion in degrees."""
+    # The near hand waves twice. The other arm sculls, then both open
+    # for the turn, draw in to spin and fan out to slow the exit.
+    palm_turn = 0.0
+    if side == "R":
+        wave = smooth(0.7, 1.0, seconds) * (1 - smooth(2.2, 2.6, seconds))
+        palm_turn = -0.85 * wave
+        sway = math.sin(math.tau * (seconds - 0.9) / 0.78)
+        wrist += wave * (8 + 14 * math.sin(math.tau * (seconds - 1.0) / 0.78))
+        poses = [
+            (0, glide), (0.50, (45, 50, 68)),
+            (0.95, (26, 107, 80)), (2.20, (29, 110, 83)),
+            (2.85, (42, 48, 62)), (3.55, (20, 24, 25)),
+            (4.38, (65, 20, 67)), (5.14, (29, 32, 29)), (6, glide),
+        ]
+        angles = stroke_path(seconds, poses)
+        angles.z += wave * 13 * sway
+    else:
+        angles = stroke_path(seconds, [
+            (0, glide), (1.25, (42, 14, 30)), (2.65, (55, 11, 24)),
+            (3.65, (32, 65, 23)), (4.50, (61, 31, 74)),
+            (5.28, (21, 12, 21)), (6, glide),
+        ])
+    return angles, wrist, palm_turn
+
+
+def animate_arms(rig, name, t, stroke_phase, greeting_seconds=None):
     shoulder_axis = Vector((-math.sin(TILT), 0, math.cos(TILT)))
     front = Vector((math.sin(TILT), 0, -math.cos(TILT)))
     for side, sign in (("L", 1), ("R", -1)):
-        phase = math.tau * t + sign * 0.25
+        phase = stroke_phase + sign * 0.25
         idle = (72 + 5 * math.sin(phase), 5 + 7 * math.cos(phase), 22 + 10 * math.sin(phase + 0.6))
         angles = idle
         wrist = -8 + 5 * math.sin(phase + 0.8)
         curl = 0.04
+        palm_turn = 0.0
         # Water drag delays the elbow and then the wrist behind the shoulder.
         if name in GLIDE_CLIPS:
             angles = (66 + 3 * math.sin(phase), 7 + 2 * math.cos(phase),
                       21 + 9 * math.cos(phase - 0.7))
             wrist = -5 + 4 * math.cos(phase - 1.3)
+            if greeting_seconds is not None:
+                angles, wrist, palm_turn = greeting_arm(side, greeting_seconds, angles, wrist)
         elif name == "Idle":
             angles = (idle[0], idle[1], 31 + 14 * math.cos(phase - 0.7))
             wrist = -8 + 6 * math.cos(phase - 1.3)
@@ -395,6 +426,8 @@ def animate_arms(rig, name, t):
             bone = rig.pose.bones[f"{name_part}_{side}"]
             local = bone.bone.matrix_local.to_quaternion().inverted() @ hinge
             bone.rotation_quaternion = Quaternion(local, angle)
+            if name_part == "Forearm" and palm_turn:
+                bone.rotation_quaternion @= Quaternion((0, 1, 0), palm_turn)
         # Half-angle skin support preserves elbow thickness under linear skinning.
         # It is not a parent of the forearm, so hand trajectories stay unchanged.
         rig.pose.bones[f"Elbow_{side}"].rotation_quaternion = Quaternion().slerp(
@@ -411,11 +444,14 @@ def animate(rig, clips=None):
     rig.animation_data_create()
     pitch_axis = Vector((0, 1, 0))
     selected_clips = CLIPS if clips is None else clips
-    for name in selected_clips:
-        end = CLIPS[name]
-        if old := bpy.data.actions.get(name):
+    for clip in selected_clips:
+        end = CLIPS[clip]
+        if old := bpy.data.actions.get(clip):
             bpy.data.actions.remove(old)
-        action = bpy.data.actions.new(name)
+        action = bpy.data.actions.new(clip)
+        # Four standard swim strokes carry the six-second credits gesture.
+        greeting = clip == "Greeting"
+        name = "Swim" if greeting else clip
         action.use_fake_user = True
         rig.animation_data.action = action
         previous = {}
@@ -424,6 +460,8 @@ def animate(rig, clips=None):
         for frame in frames:
             t = frame / end
             phase, pulse = t * math.tau, math.sin(math.pi * t) ** 2
+            if greeting:
+                phase *= 4
             for b in rig.pose.bones:
                 b.rotation_mode = "QUATERNION"
                 b.rotation_quaternion = Quaternion()
@@ -470,7 +508,15 @@ def animate(rig, clips=None):
             if name == "Throw":
                 turn("Chest", Vector((0, 0, 1)), 0.07 * smooth(0, 0.5, t)
                      - 0.13 * smooth(0.57, 1.1 / 1.6, t) + 0.06 * smooth(0.78, 1, t))
-            animate_arms(rig, name, t)
+            seconds = frame / 30 if greeting else None
+            if greeting:
+                look = smooth(0, 0.85, seconds) * (1 - smooth(2.3, 3.15, seconds))
+                nod = smooth(1.0, 1.35, seconds) * (1 - smooth(1.35, 1.9, seconds))
+                torso = Vector((math.cos(TILT), 0, math.sin(TILT)))
+                turn("Chest", torso, -0.10 * look)
+                turn("Neck", torso, -0.16 * look)
+                turn("Head", pitch_axis, 0.11 * nod)
+            animate_arms(rig, name, t, phase, seconds)
             for b in rig.pose.bones:
                 if not b.name.startswith("Hair_"):
                     if b.name in previous:
@@ -701,6 +747,13 @@ def repair_elbows(rig):
 
 def main():
     arguments = sys.argv[sys.argv.index("--") + 1:]
+    if arguments == ["--greeting"]:
+        rig, = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
+        if rig.get("asset_id") != "sabrina" or not bpy.data.filepath:
+            raise RuntimeError("Open the maintained Sabrina source before updating the greeting")
+        animate(rig, ["Greeting"])
+        bpy.ops.wm.save_as_mainfile(filepath=bpy.data.filepath)
+        return
     if arguments == ["--swimmer-arms"]:
         rig, = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
         if rig.get("asset_id") != "sabrina" or not bpy.data.filepath:

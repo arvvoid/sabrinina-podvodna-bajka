@@ -21,6 +21,7 @@ EXPECTED = {
             "Turn_Left",
             "Turn_Right",
             "Dive",
+            "Greeting",
         },
         {
             "Root",
