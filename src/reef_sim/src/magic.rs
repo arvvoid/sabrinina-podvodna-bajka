@@ -60,6 +60,30 @@ pub fn crystal_chain_target(world: &World) -> Option<Entity> {
         .map(|j| j.id)
 }
 
+// The jelly's existing drag turns this impulse into about 0.3 units of drift.
+const JELLY_NUDGE: f32 = 1.2;
+const REBOUND_DISTANCE: f32 = 0.38;
+const REBOUND_SECONDS: f32 = 0.065;
+
+// Carry the recoil through an immediate recast. Integrate exponential drag
+// exactly so a long frame can't push the crystal past its resting point.
+fn rebound_step(motion: &mut Motion, desired: V2, dt: f32) -> V2 {
+    let excess = motion.velocity - desired;
+    let decay = (-dt / REBOUND_SECONDS).exp();
+    motion.velocity = desired + excess * decay;
+    desired * dt + excess * (REBOUND_SECONDS * (1.0 - decay))
+}
+
+fn flight_step(crystal: &mut CrystalEntity, speed: f32, dt: f32) -> V2 {
+    let desired = crystal.motion.direction * speed;
+    // Once recoil has faded, resume precise tracking even on tight turns.
+    if crystal.magic.hit_count > 0 && crystal.magic.time < 4.0 * REBOUND_SECONDS {
+        rebound_step(&mut crystal.motion, desired, dt)
+    } else {
+        desired * dt
+    }
+}
+
 pub fn crystal(world: &mut World, dt: f32, input: Input, events: &mut Events) {
     if input.cast
         && world.sabrina.cooldown <= 0.0
@@ -145,7 +169,7 @@ pub fn crystal(world: &mut World, dt: f32, input: Input, events: &mut Events) {
         }
         Spell::Flying => {
             world.crystal.magic.depth += (1.0 - world.crystal.magic.depth) * (dt * 8.0).min(1.0);
-            let mut travel = dt * 12.0;
+            let mut distance = f32::INFINITY;
             let mut homing = false;
             if let Some(jellyfish) = find_jelly(world, world.crystal.magic.target)
                 && matches!(
@@ -154,13 +178,16 @@ pub fn crystal(world: &mut World, dt: f32, input: Input, events: &mut Events) {
                 )
             {
                 homing = true;
-                travel = travel.min((jellyfish.motion.pos - world.crystal.motion.pos).length());
+                distance = (jellyfish.motion.pos - world.crystal.motion.pos).length();
                 world.crystal.motion.direction =
                     (jellyfish.motion.pos - world.crystal.motion.pos).unit()
             }
             let from = world.crystal.motion.pos;
-            world.crystal.motion.pos =
-                world.crystal.motion.pos + world.crystal.motion.direction * travel;
+            let mut step = flight_step(&mut world.crystal, 12.0, dt);
+            if step.length() > distance {
+                step = step.unit() * distance;
+            }
+            world.crystal.motion.pos = from + step;
             for i in 0..FISH_COUNT {
                 if world.fish[i].life.active
                     && (world.fish[i].motion.pos - world.crystal.motion.pos).length() < 1.2
@@ -169,7 +196,7 @@ pub fn crystal(world: &mut World, dt: f32, input: Input, events: &mut Events) {
                 }
             }
             for index in 0..JELLY_COUNT {
-                let jellyfish = &world.jelly[index];
+                let jellyfish = &mut world.jelly[index];
                 if !matches!(
                     jellyfish.behaviour.state,
                     JellyState::Hungry | JellyState::Arriving
@@ -189,6 +216,14 @@ pub fn crystal(world: &mut World, dt: f32, input: Input, events: &mut Events) {
                     ) <= 0.0
                 });
                 if hit {
+                    let incoming = step.unit();
+                    jellyfish.behaviour.knockback =
+                        jellyfish.behaviour.knockback + incoming * JELLY_NUDGE;
+                    // Glancing hits deflect away from the bell. Give a direct
+                    // hit a little lift so it doesn't retrace the same line.
+                    let outward = (world.crystal.motion.pos - jellyfish.motion.pos).unit();
+                    let rebound = (outward - incoming + v(0.0, 0.55)).unit();
+                    world.crystal.motion.velocity = rebound * (REBOUND_DISTANCE / REBOUND_SECONDS);
                     let count = world.crystal.magic.hit_count;
                     world.crystal.magic.hits[count] = jellyfish.id;
                     world.crystal.magic.hit_count += 1;
@@ -220,6 +255,8 @@ pub fn crystal(world: &mut World, dt: f32, input: Input, events: &mut Events) {
             }
         }
         Spell::Burst => {
+            let drift = rebound_step(&mut world.crystal.motion, V2::default(), dt);
+            world.crystal.motion.pos = world.crystal.motion.pos + drift;
             if input.cast
                 && world.sabrina.vitality.stunned <= 0.0
                 && let Some(target) = crystal_chain_target(world)
@@ -246,12 +283,13 @@ pub fn crystal(world: &mut World, dt: f32, input: Input, events: &mut Events) {
             world.crystal.motion.direction = offset.unit();
             world.crystal.magic.depth +=
                 (orbit.depth - world.crystal.magic.depth) * (dt * 8.0).min(1.0);
-            if offset.length() <= dt * 18.0 {
+            let step = flight_step(&mut world.crystal, 18.0, dt);
+            if offset.length() <= step.length() {
                 world.crystal.motion.pos = destination;
                 world.crystal.magic.state = Spell::Resting;
                 world.crystal.magic.time = 0.0;
             } else {
-                world.crystal.motion.pos = world.crystal.motion.pos + offset.unit() * dt * 18.0;
+                world.crystal.motion.pos = world.crystal.motion.pos + step;
             }
         }
     }

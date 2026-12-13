@@ -286,6 +286,27 @@ def stroke_path(t, keys):
     return Vector(keys[-1][1])
 
 
+GLIDE_CLIPS = ("Swim", "Turn_Left", "Turn_Right")
+SWIMMING_CLIPS = ("Idle", *GLIDE_CLIPS, "Dive")
+
+
+def swimming_posture(turn, name, phase):
+    """Lead the tail beat with the chest and keep the gaze steadier than the torso."""
+    pitch = Vector((0, 1, 0))
+    effort = {"Idle": 0.5, "Dive": 0.7}.get(name, 1.0)
+    spine = math.radians(1.8) * effort * math.sin(phase)
+    chest = math.radians(2.4) * effort * math.sin(phase + 0.65)
+    turn("Spine", pitch, spine)
+    turn("Chest", pitch, chest)
+    # Roll around the tilted torso, with a small counterturn at the neck.
+    torso = Vector((math.cos(TILT), 0, math.sin(TILT)))
+    roll = math.radians(3) * effort * math.cos(phase)
+    turn("Chest", torso, roll)
+    turn("Neck", pitch, -0.20 - 0.35 * (spine + chest))
+    turn("Neck", torso, -0.6 * roll)
+    turn("Head", pitch, -0.47 - 0.3 * (spine + chest))
+
+
 def animate_arms(rig, name, t):
     shoulder_axis = Vector((-math.sin(TILT), 0, math.cos(TILT)))
     front = Vector((math.sin(TILT), 0, -math.cos(TILT)))
@@ -295,12 +316,18 @@ def animate_arms(rig, name, t):
         angles = idle
         wrist = -8 + 5 * math.sin(phase + 0.8)
         curl = 0.04
-        if name in ("Swim", "Turn_Left", "Turn_Right"):
-            angles = (70 + 2 * math.sin(phase), 10 + 2 * math.cos(phase), 12 + 3 * math.sin(phase))
-            wrist = -3 + 2 * math.sin(phase)
+        # Water drag delays the elbow and then the wrist behind the shoulder.
+        if name in GLIDE_CLIPS:
+            angles = (69 + 3 * math.sin(phase), 10 + 4 * math.cos(phase),
+                      14 + 5 * math.cos(phase - 0.7))
+            wrist = -5 + 4 * math.cos(phase - 1.3)
+        elif name == "Idle":
+            angles = (idle[0], idle[1], 22 + 10 * math.cos(phase - 0.7))
+            wrist = -8 + 6 * math.cos(phase - 1.3)
         elif name == "Dive":
-            angles = (83 + math.sin(phase), 138 + 2 * math.cos(phase), 8 + 2 * math.sin(phase))
-            wrist = 0
+            angles = (83 + math.sin(phase), 138 + 2 * math.cos(phase),
+                      8 + 3 * math.cos(phase - 0.7))
+            wrist = -2 + 2 * math.cos(phase - 1.3)
         elif name == "Wave":
             angles = stroke_path(t, [
                 (0, idle), (0.10, (70, 60, 85)), (0.24, (78 if side == "L" else 84, 140, 8)),
@@ -373,12 +400,18 @@ def animate(rig, clips=None):
             def turn(bone_name, axis, angle):
                 b = rig.pose.bones[bone_name]
                 local = b.bone.matrix_local.to_quaternion().inverted() @ axis
-                b.rotation_quaternion = Quaternion(local, angle)
+                rotation = Quaternion(local, angle)
+                if name in SWIMMING_CLIPS:
+                    rotation = b.rotation_quaternion @ rotation
+                b.rotation_quaternion = rotation
 
-            turn("Spine", pitch_axis, 0.018 * math.sin(phase))
-            turn("Chest", pitch_axis, 0.025 * math.sin(phase + 0.5))
-            turn("Neck", pitch_axis, -0.20)
-            turn("Head", pitch_axis, -0.47 + 0.012 * math.sin(phase))
+            if name in SWIMMING_CLIPS:
+                swimming_posture(turn, name, phase)
+            else:
+                turn("Spine", pitch_axis, 0.018 * math.sin(phase))
+                turn("Chest", pitch_axis, 0.025 * math.sin(phase + 0.5))
+                turn("Neck", pitch_axis, -0.20)
+                turn("Head", pitch_axis, -0.47 + 0.012 * math.sin(phase))
             for i in range(1, 7):
                 amplitude = (0.11 if name == "Idle" else 0.17) * (0.55 + i * 0.12)
                 resting_bend = TILT * {1: 0.35, 2: 0.35, 3: 0.30}.get(i, 0.0)
@@ -559,7 +592,7 @@ def main():
         rigs = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
         if len(rigs) != 1 or rigs[0].get("asset_id") != "sabrina" or not bpy.data.filepath:
             raise RuntimeError("Open the maintained Sabrina source before updating swimming poses")
-        animate(rigs[0], ("Swim", "Turn_Left", "Turn_Right", "Dive"))
+        animate(rigs[0], SWIMMING_CLIPS)
         bpy.ops.wm.save_as_mainfile(filepath=bpy.data.filepath)
         return
     if arguments == ["--repair-elbows"]:

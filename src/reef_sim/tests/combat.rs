@@ -1633,3 +1633,42 @@ fn complete_game_has_exactly_ten_rounds_and_accumulates_each_score() {
     assert_eq!(world.session.cycle, FINAL_ROUND);
     assert_eq!(world.points.total_score, total);
 }
+
+#[test]
+fn crystal_recoils_before_chaining_or_returning() {
+    for chain in [false, true] {
+        let mut world = if chain {
+            four_visitors()
+        } else {
+            encounter(true)
+        };
+        world.crystal.magic.state = Spell::Flying;
+        world.crystal.motion.pos = v(-2.0, 8.0);
+        world.crystal.motion.direction = v(1.0, 0.0);
+        let mut events = Events::default();
+        crystal(&mut world, 0.1, Input::default(), &mut events);
+        assert_eq!(world.crystal.magic.state, Spell::Burst);
+        let impact = world.crystal.motion.pos;
+        let input = Input {
+            cast: chain,
+            ..Input::default()
+        };
+        crystal(&mut world, 0.01, input, &mut events);
+        crystal(&mut world, 0.01, Input::default(), &mut events);
+        assert!(world.crystal.motion.pos.x < impact.x);
+        assert!(world.crystal.motion.pos.y > impact.y);
+        for _ in 0..100 {
+            jellyfish::jellyfish_and_contacts(&mut world, 0.01, &mut events);
+            crystal(&mut world, 0.01, Input::default(), &mut events);
+            if world.crystal.magic.hit_count == 2 || world.crystal.magic.state == Spell::Resting {
+                break;
+            }
+        }
+        assert!((0.2..0.4).contains(&world.jelly[0].motion.pos.x));
+        if chain {
+            assert_eq!(world.crystal.magic.hits[1], world.jelly[1].id);
+        } else {
+            assert_eq!(world.crystal.magic.state, Spell::Resting);
+        }
+    }
+}
