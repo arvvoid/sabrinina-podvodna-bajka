@@ -504,39 +504,75 @@ def lengthen_tail(rig):
     rig["tail_length_scale"] = TAIL_LENGTH_SCALE
 
 
-def refine_swimmer_arms():
-    """Shape the relaxed T-pose around its existing joint line, once per mesh."""
-    body = bpy.data.objects["Sabrina_Surface"]
-    if body.get("swimmer_arms"):
-        return
-    indices = {i for face in body.data.polygons
-               if body.data.materials[face.material_index].name in
-               {"Sabrina_Part_3", "Sabrina_Part_4", "Sabrina_Part_5"}
-               for i in face.vertices}
+def original_arm_offset(point, center, x, height):
+    """The first pass is already baked into sources marked swimmer_arms."""
+    if not (0.098 < x < 0.36 and 0.735 < height < 0.85):
+        return Vector((0, 0, 0))
     # Longitudinal stations in source proportions. Keep the elbow crease,
     # taper into the wrist, and leave the finger chains untouched.
     profile = [(0.098, 0), (0.122, 0.10), (0.154, 0.16),
                (0.1875, 0.055), (0.222, 0.135), (0.265, 0.10),
                (0.294, 0.065), (0.33, 0.035), (0.36, 0)]
-    basis = body.data.shape_keys.key_blocks[0]
+    for (start, a), (end, b) in zip(profile, profile[1:]):
+        if x <= end:
+            fullness = a + (b - a) * smooth(start, end, x)
+            return (point - center) * fullness * smooth(0.735, 0.78, height)
+
+
+def refine_swimmer_arms():
+    """Shape the upper arm and forearm without moving joints or seams."""
+    body = bpy.data.objects["Sabrina_Surface"]
+    if body.get("arm_profile_version", 1) >= 2:
+        return
+
+    # In the T-pose, lateral distance runs from shoulder to fingertips.
+    # Measure cross sections in the tilted body's front and crown directions.
+    front = Vector((math.sin(TILT), 0, -math.cos(TILT)))
+    crown = Vector((math.cos(TILT), 0, math.sin(TILT)))
+    keys = body.data.shape_keys.key_blocks
+    indices = {i for face in body.data.polygons
+               if body.data.materials[face.material_index].name in
+               {"Sabrina_Part_3", "Sabrina_Part_4", "Sabrina_Part_5"}
+               for i in face.vertices}
     for i in indices:
-        point = basis.data[i].co.copy()
+        point = keys[0].data[i].co.copy()
         lateral = point.y / SCALE
         x = abs(lateral)
-        height = (point.x * math.cos(TILT) + point.z * math.sin(TILT)) / SCALE + WAIST
-        if not (0.098 < x < 0.36 and 0.735 < height < 0.85):
+        height = point.dot(crown) / SCALE + WAIST
+        if not 0.045 < x < 0.36:
             continue
         center = position((lateral, 0.002 - 0.006 * smooth(0.20, 0.30, x),
                            0.795 - 0.065 * (x - 0.1875)))
-        for (start, a), (end, b) in zip(profile, profile[1:]):
-            if x <= end:
-                fullness = a + (b - a) * smooth(start, end, x)
-                break
-        delta = (point - center) * fullness * smooth(0.735, 0.78, height)
-        for key in body.data.shape_keys.key_blocks:
+        if not body.get("swimmer_arms"):
+            offset = original_arm_offset(point, center, x, height)
+            for key in keys:
+                key.data[i].co += offset
+            point = keys[0].data[i].co.copy()
+            body.data.vertices[i].co = point
+            height = point.dot(crown) / SCALE + WAIST
+        if not (x < 0.32 and 0.735 < height < 0.855):
+            continue
+
+        def muscle(start, peak, end):
+            return smooth(start, peak, x) * (1 - smooth(peak, end, x))
+
+        # Build the outer shoulder only. Spare the axillary fold on overhead reaches.
+        cap = muscle(0.045, 0.088, 0.132) * smooth(0.786, 0.805, height)
+        biceps = muscle(0.093, 0.124, 0.181)
+        triceps = muscle(0.093, 0.122, 0.184)
+        forearm = muscle(0.19, 0.226, 0.284)
+        wrist = muscle(0.228, 0.281, 0.32)
+        depth = (point - center).dot(front)
+        radius = (point - center).dot(crown)
+        upper = 0.18 * triceps + (0.225 * biceps - 0.18 * triceps) * smooth(-0.04, 0.04, depth)
+        thickness = 0.085 * forearm + 0.065 * wrist
+        delta = front * depth * (0.18 * cap + upper + thickness)
+        delta += crown * radius * (0.20 * cap + 0.16 * biceps + 0.7 * thickness)
+        for key in keys:
             key.data[i].co += delta
-        body.data.vertices[i].co = basis.data[i].co
+        body.data.vertices[i].co = keys[0].data[i].co
     body["swimmer_arms"] = True
+    body["arm_profile_version"] = 2
 
 
 def refine_head(rig):
