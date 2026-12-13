@@ -4,7 +4,7 @@ Maintained Blender sources live in `art/`. They use packed textures and export t
 
 | Asset | Triangles | Bones | Clips |
 |---|---:|---:|---|
-| Sabrina | 60,014 | 88 | Idle, Swim, Turn_Left, Turn_Right, Sing, Wave, Hurt, Throw, Dive |
+| Sabrina | 60,125 | 90 | Idle, Swim, Turn_Left, Turn_Right, Sing, Wave, Hurt, Throw, Dive |
 | Each of 13 fish | 7,800 | 6 | Idle, Swim |
 | Jellyfish | 9,520 | 28 | Pulse, Nibble, Drift |
 | Reef | 150,000 | — | — |
@@ -31,6 +31,8 @@ Keep all 13 fish and the derived models in `assets/render_lods/`. They are runti
 The maintained model keeps the supplied UVs and 33 packed PBR images. It has a mermaid-specific rig, a 12% longer tail and small head/eye adjustments. Torso proportions are unchanged.
 
 Edit this source directly. `rig_sabrina.py` is a model-specific import and repair tool, not a general auto-rigger. Do not rerun a full import over hand-edited artwork.
+
+Preserve the hand-shaped inner elbows and the filled areas behind both shoulders in the Blender source. The Shoulder bones follow the upper arms and cancel 48% of their axial twist at the shoulder cap. Their influence fades out before the elbow. Both Shoulder and Elbow are skin supports outside the chain that positions the hands.
 
 Targeted options are available when needed:
 

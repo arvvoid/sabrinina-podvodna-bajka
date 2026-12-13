@@ -158,6 +158,12 @@ def weights(p, part, original):
             (0.225, f"Forearm_{side}"), (0.278, f"Forearm_{side}"),
             (0.305, f"Hand_{side}"),
         ])
+        # Fade from the shoulder cap to full upper-arm twist before the elbow.
+        upper = f"UpperArm_{side}"
+        if upper in arm and abs(x) < 0.149:
+            share = 1 - smooth(0.077, 0.149, abs(x))
+            arm[f"Shoulder_{side}"] = arm[upper] * share
+            arm[upper] *= 1 - share
         if part != "3":
             return arm
         shoulder_height = z + 1.2 * max(0, abs(x) - 0.055)
@@ -221,6 +227,7 @@ def upper_bones(side, sign):
     return [
         (f"Clavicle_{side}", (sign * 0.012, -0.002, 0.814), (sign * 0.0625, 0.002, 0.807), "Chest"),
         (f"UpperArm_{side}", (sign * 0.0625, 0.002, 0.807), (sign * 0.1875, 0.002, 0.795), f"Clavicle_{side}"),
+        (f"Shoulder_{side}", (sign * 0.0625, 0.002, 0.807), (sign * 0.1875, 0.002, 0.795), f"UpperArm_{side}"),
         (f"Forearm_{side}", (sign * 0.1875, 0.002, 0.795), (sign * 0.293, -0.003, 0.7885), f"UpperArm_{side}"),
         (f"Elbow_{side}", (sign * 0.1875, 0.002, 0.795), (sign * 0.293, -0.003, 0.7885), f"UpperArm_{side}"),
         (f"Hand_{side}", (sign * 0.293, -0.003, 0.7885), (sign * 0.341, -0.005, 0.784), f"Forearm_{side}"),
@@ -380,6 +387,9 @@ def animate_arms(rig, name, t):
         rest = upper.bone.matrix_local.to_quaternion()
         rotation = Quaternion((0, 1, 0), -(swing - clavicle_swing)) @ Quaternion(shoulder_axis, sign * drop)
         upper.rotation_quaternion = rest.inverted() @ rotation @ rest
+        # Keep the reach, but undo part of the axial twist on the deltoid alone.
+        _, twist = upper.rotation_quaternion.normalized().to_swing_twist("Y")
+        rig.pose.bones[f"Shoulder_{side}"].rotation_quaternion = Quaternion((0, 1, 0), -0.48 * twist)
         hinge = Vector((0, sign, 0)).cross(front)
         for name_part, angle in (("Forearm", bend), ("Hand", math.radians(wrist))):
             bone = rig.pose.bones[f"{name_part}_{side}"]

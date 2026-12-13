@@ -256,8 +256,8 @@ def main():
                 ), "Arm must inherit its collarbone"
                 upper = document["nodes"][by_name["UpperArm_" + side]]
                 assert {
-                    by_name["Forearm_" + side], by_name["Elbow_" + side]
-                } <= set(upper.get("children", [])), "Elbow support must not change the forearm chain"
+                    by_name["Forearm_" + side], by_name["Elbow_" + side], by_name["Shoulder_" + side]
+                } <= set(upper.get("children", [])), "Arm supports must not change the forearm chain"
 
         assert len(values(document, binary, skin["inverseBindMatrices"])) == len(joints)
         animations = {attributes["name"]: attributes for attributes in document["animations"]}

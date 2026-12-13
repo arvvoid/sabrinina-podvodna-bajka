@@ -63,6 +63,14 @@ def check_swimming_joints(rig, clip, start, end):
     rotations = {joint: [] for joint in joints}
     for frame in range(int(start), int(end) + 1):
         bpy.context.scene.frame_set(frame)
+        if clip == "Dive":
+            for side in ("L", "R"):
+                upper = rig.pose.bones[f"UpperArm_{side}"]
+                support = rig.pose.bones[f"Shoulder_{side}"]
+                _, twist = upper.rotation_quaternion.to_swing_twist("Y")
+                _, correction = support.rotation_quaternion.to_swing_twist("Y")
+                if abs(twist) > math.radians(60):
+                    assert 0.35 < -correction / twist < 0.60, f"Dive/{frame}: shoulder twist {side}"
         for joint in joints:
             rotations[joint].append(rig.pose.bones[joint].rotation_quaternion.normalized())
     for joint, samples in rotations.items():
@@ -80,6 +88,9 @@ def main():
         upper = rig.data.bones[f"UpperArm_{side}"]
         forearm = rig.data.bones[f"Forearm_{side}"]
         clavicle = rig.data.bones[f"Clavicle_{side}"]
+        support = rig.data.bones[f"Shoulder_{side}"]
+        assert support.parent == upper and forearm.parent == upper
+        assert (support.head_local - upper.head_local).length < 0.00001
         assert 1.1 < upper.length / forearm.length < 1.3, "Elbow must separate anatomical arm lengths"
         assert clavicle.length < upper.length * 0.5, "Shoulder pivot must not sit halfway down the arm"
         assert (upper.tail_local - forearm.head_local).length < 0.00001
