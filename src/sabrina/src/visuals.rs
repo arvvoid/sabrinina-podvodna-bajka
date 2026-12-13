@@ -580,19 +580,14 @@ fn actors(
                     next.translation.z = pose.position.z;
                     // The camera is orthographic, so depth alone does not change apparent size.
                     next.scale = Vec3::splat(pose.scale);
-                    let mut yaw = sim::sabrina_visual_yaw(s) - pose.face * s.swimming.yaw.cos();
-                    let mut bank = pose.bank;
-                    if ui.screen == Screen::Credits && !preferences.reduced_motion {
-                        // Apply the camera bias to steering alone. Applying it to the spin
-                        // would speed up and slow down the turn as she passes the viewer.
-                        let steering = s.swimming.yaw - pose.spin;
-                        yaw = s.swimming.yaw
-                            - (std::f32::consts::FRAC_PI_6 + pose.face) * steering.cos();
-                        bank *= 1.0 - 0.8 * crate::presentation::credits_greeting(t);
-                    }
-                    next.rotation = Quat::from_rotation_y(yaw)
-                        * Quat::from_rotation_z(s.swimming.pitch)
-                        * Quat::from_rotation_x(bank * motion);
+                    next.rotation = if ui.screen == Screen::Credits && !preferences.reduced_motion {
+                        pose.credits_rotation(t, s.swimming.yaw, s.swimming.pitch)
+                    } else {
+                        Quat::from_rotation_y(
+                            sim::sabrina_visual_yaw(s) - pose.face * s.swimming.yaw.cos(),
+                        ) * Quat::from_rotation_z(s.swimming.pitch)
+                            * Quat::from_rotation_x(pose.bank * motion)
+                    };
                 }
             }
             Actor::Fish(i) => {
@@ -785,7 +780,13 @@ fn effects(
         let mut amount = 1.0;
         let mut next = *transform;
         match *effect {
-            Effect::Backdrop => {}
+            Effect::Backdrop => {
+                next.translation.z = if ui.screen.is_reading() {
+                    crate::presentation::READING_BACKDROP_Z
+                } else {
+                    -25.0
+                };
+            }
             Effect::Shaft(i) => {
                 show = preferences.quality > 0 && i < if preferences.quality == 1 { 4 } else { 6 };
                 next.rotation = Quat::from_rotation_z(
@@ -803,7 +804,11 @@ fn effects(
                 next.translation = Vec3::new(
                     ((t * speed + i as f32 * 7.13) % 54.0 - 27.0) * side,
                     8.0 + (i % 5) as f32 * 1.7 + 0.55 * (t * 0.14 + i as f32).sin(),
-                    -18.0 - (i % 3) as f32,
+                    if ui.screen.is_reading() {
+                        crate::presentation::READING_SILHOUETTES_Z
+                    } else {
+                        -18.0
+                    } - (i % 3) as f32,
                 );
                 let size = if i < 4 {
                     7.0 + i as f32 * 0.65
@@ -1119,10 +1124,7 @@ fn capture(
         return;
     }
     *elapsed += time.delta_secs();
-    if kind == "demo"
-        && !*taken
-        && let Some(directory) = &options.capture_frames
-    {
+    if !*taken && let Some(directory) = &options.capture_frames {
         *frame_capture_elapsed += time.delta_secs();
         if *frame_capture_elapsed >= 1.0 / 15.0 {
             *frame_capture_elapsed %= 1.0 / 15.0;
@@ -1135,6 +1137,8 @@ fn capture(
     }
     let deadline = if options.school || kind == "demo" || kind == "pose-stroke" {
         20.0
+    } else if ui.screen == Screen::Credits && options.capture_frames.is_some() {
+        crate::presentation::READING_LOOP + 0.5
     } else if ui.screen == Screen::Credits {
         crate::presentation::READING_STILL
     } else {

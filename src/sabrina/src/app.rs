@@ -81,10 +81,12 @@ impl Options {
         let mut options = Self::from_arguments(std::env::args(), crate::current_platform());
         options.capture_fxaa = std::env::var("SABRINA_CAPTURE_AA").as_deref() == Ok("fxaa");
         if let Some(directory) = std::env::var_os("SABRINA_CAPTURE_FRAMES") {
-            assert_eq!(
-                options.capture.as_deref(),
-                Some("demo"),
-                "SABRINA_CAPTURE_FRAMES requires --capture-demo"
+            assert!(
+                matches!(
+                    options.capture.as_deref(),
+                    Some("demo" | "credits" | "hr-credits" | "it-credits")
+                ),
+                "SABRINA_CAPTURE_FRAMES requires --capture-demo or --capture-credits"
             );
             let directory = std::path::PathBuf::from(directory);
             std::fs::create_dir_all(&directory)

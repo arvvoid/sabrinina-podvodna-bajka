@@ -59,6 +59,8 @@ Clips animate in place. The simulation owns movement, turning and collision.
 
 The credits play `Greeting` from 10 to 16 seconds on each pass. Its four swim strokes match the glide at both ends. Edit the arm keys in `greeting_arm` in seconds from the start of the clip. The right palm waves first, then the hands draw in at the fastest point of the turn around frame 132. The route, spin and smile timing live in `presentation.rs`. Keep this presentation clip outside the nine gameplay contact tracks. Run `./tools/run.sh --capture-hr-credits` to check the close pass with the Croatian text.
 
+The reading screens use an orthographic camera at Z = 36. Apply the same depth scale to the swimmer and the school. Keep the opaque backdrop and distant silhouettes behind the full tail at the deepest bend. On the way out Sabrina should pass below the right lintel and behind its column. To inspect the entire loop at 15 fps, set `SABRINA_CAPTURE_FRAMES` to an empty output directory when running the credits capture.
+
 Keep the crystal release at frame 33 of the 48-frame Throw action, authored at 30 FPS. Casting corrections and exported contacts share the same 30-degree presentation yaw.
 
 Character export writes `sabrina.contacts.json` and regenerates `generated_contacts.rs`. Re-export after changing actions or contact geometry; do not edit generated Rust manually.
