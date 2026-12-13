@@ -55,6 +55,11 @@ Assets are compiled into the executable and loaded through Bevy's in-memory asse
 
 Release packages contain the executable or app bundle and required license notices. Graphics, audio and windowing still depend on system libraries and drivers. The menu displays the build version, date and commit hash.
 
+Windows MSVC builds statically link the C/C++ runtime through `.cargo/config.toml`
+and embed DXC through the target-specific `bevy_render` feature. Release CI rejects
+external MSVC/UCRT runtime and DXC DLL imports. Linux retains its GNU system-library
+dependencies; macOS retains Apple's system libraries and frameworks.
+
 ## Code map
 
 Paths below are relative to `src/sabrina/src/`.

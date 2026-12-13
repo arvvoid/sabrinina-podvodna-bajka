@@ -190,6 +190,10 @@ sudo apt install build-essential pkg-config libasound2-dev libudev-dev libx11-de
 The scripts create and run an optimized release build.
 
 On Windows, install Rust and Visual Studio C++ Build Tools with the Windows SDK and ATL components.
+The repository's Cargo configuration statically links the MSVC C/C++ runtime,
+including for local builds. Players do not need to install the Visual C++ Redistributable.
+Custom `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` override this configuration;
+preserve `-C target-feature=+crt-static` when supplying your own flags for MSVC.
 
 On macOS, install Xcode Command Line Tools.
 
@@ -241,6 +245,24 @@ For example:
 
 An unsupported renderer option falls back to the platform default. If an explicitly selected backend cannot initialize, the game reports the failure rather than silently switching renderers.
 
+#### Older integrated graphics
+
+Intel HD Graphics 4000 (Ivy Bridge) is not a tested or supported minimum.
+
+- **Windows:** Intel never shipped Direct3D 12 or Vulkan drivers for this GPU,
+  so the default renderer cannot start. The only possible path is
+  `sabrina.exe --opengl --direct-draw` with Intel's last driver (OpenGL 4.0).
+  That GPU lacks compute shaders and indirect drawing; Bevy then uses CPU
+  preprocessing and skips compute-only features. The game itself has no custom
+  shaders. This path has not been run on real HD 4000 hardware.
+- **Linux:** use the default Vulkan renderer through Mesa's `hasvk` driver, whose
+  Ivy Bridge support is incomplete. `--opengl` currently fails on Linux at
+  window-surface creation (Bevy 0.20 creates the EGL instance before the window
+  exists), on Mesa and NVIDIA drivers alike.
+
+If the game starts, select Light graphics and a lower resolution to reduce load.
+Those settings reduce rendering cost, not graphics API requirements.
+
 ## Performance and testing
 
 One of my goals is to keep the game playable on reasonably old hardware, including integrated graphics.
@@ -285,7 +307,20 @@ I prefer keeping distribution simple.
 
 The game assets are embedded in the executable, so there is no separate directory full of models, textures and audio files that needs to be shipped with every build.
 
-It is not a fully statically linked application. Linux still needs its normal system libraries, graphics drivers and audio support.
+Rust dependencies are linked into the executable. Platform libraries and graphics
+drivers are intentionally not bundled:
+
+- **Windows MSVC:** the C/C++ runtime and DXC shader compiler are statically linked.
+  No Visual C++ Redistributable or separate DXC installation is required.
+  Windows system DLLs and a compatible graphics driver are still required.
+- **Linux:** the GNU build uses system glibc, ALSA, libudev and X11/Wayland libraries,
+  plus the graphics driver. Release builds target Ubuntu 24.04 or compatible newer
+  systems; they are not fully static or portable to arbitrary older distributions.
+- **macOS:** the app uses Apple's system libraries/frameworks and Metal driver.
+  These are supplied by macOS, not a separately installed runtime.
+
+The release workflow inspects Windows executable imports and rejects external
+MSVC/UCRT runtime or DXC DLL dependencies before packaging.
 
 The packaging script creates a portable directory with the executable and required documentation.
 
