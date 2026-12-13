@@ -293,18 +293,32 @@ SWIMMING_CLIPS = ("Idle", *GLIDE_CLIPS, "Dive")
 def swimming_posture(turn, name, phase):
     """Lead the tail beat with the chest and keep the gaze steadier than the torso."""
     pitch = Vector((0, 1, 0))
-    effort = {"Idle": 0.5, "Dive": 0.7}.get(name, 1.0)
-    spine = math.radians(1.8) * effort * math.sin(phase)
-    chest = math.radians(2.4) * effort * math.sin(phase + 0.65)
-    turn("Spine", pitch, spine)
-    turn("Chest", pitch, chest)
-    # Roll around the tilted torso, with a small counterturn at the neck.
+    # Positive pitch folds the torso toward the belly. Lead with the ribs,
+    # then let the waist follow into the first tail joint.
+    dive = name == "Dive"
+    effort = {"Idle": 0.6, "Dive": 0.85}.get(name, 1.0)
+    waist = math.radians(4.5) * effort * math.sin(phase)
+    ribs = math.radians(4) * effort * math.sin(phase + 1.2)
+    turn("Spine", pitch, waist + math.radians(7 if dive else 0))
+    turn("Chest", pitch, ribs + math.radians(5 if dive else 0))
     torso = Vector((math.cos(TILT), 0, math.sin(TILT)))
-    roll = math.radians(3) * effort * math.cos(phase)
+    roll = math.radians(5) * effort * math.cos(phase)
     turn("Chest", torso, roll)
-    turn("Neck", pitch, -0.20 - 0.35 * (spine + chest))
+    # Share gaze stabilization between neck and skull, with a slight nod.
+    nod = math.radians(1.8) * effort * math.sin(phase - 0.6)
+    turn("Neck", pitch, -0.20 - 0.35 * (waist + ribs) - (0.07 if dive else 0))
     turn("Neck", torso, -0.6 * roll)
-    turn("Head", pitch, -0.47 - 0.3 * (spine + chest))
+    turn("Head", pitch, -0.47 - 0.3 * (waist + ribs) + nod - (0.10 if dive else 0))
+
+
+def shoulder_motion(name, phase, sign, front):
+    """Raise the collarbone on a reach and slide the shoulder around the ribs."""
+    torso = Vector((math.cos(TILT), 0, math.sin(TILT)))
+    reach = math.cos(phase)
+    lift = 4 + reach if name == "Dive" else 2 * reach
+    forward = (4 + 1.5 * math.sin(phase) if name == "Dive" else 3 * math.sin(phase))
+    return (Quaternion(front, sign * math.radians(lift))
+            @ Quaternion(torso, -sign * math.radians(forward)))
 
 
 def animate_arms(rig, name, t):
@@ -318,16 +332,16 @@ def animate_arms(rig, name, t):
         curl = 0.04
         # Water drag delays the elbow and then the wrist behind the shoulder.
         if name in GLIDE_CLIPS:
-            angles = (69 + 3 * math.sin(phase), 10 + 4 * math.cos(phase),
-                      14 + 5 * math.cos(phase - 0.7))
+            angles = (66 + 3 * math.sin(phase), 7 + 2 * math.cos(phase),
+                      21 + 9 * math.cos(phase - 0.7))
             wrist = -5 + 4 * math.cos(phase - 1.3)
         elif name == "Idle":
-            angles = (idle[0], idle[1], 22 + 10 * math.cos(phase - 0.7))
+            angles = (idle[0], idle[1], 31 + 14 * math.cos(phase - 0.7))
             wrist = -8 + 6 * math.cos(phase - 1.3)
         elif name == "Dive":
-            angles = (83 + math.sin(phase), 138 + 2 * math.cos(phase),
-                      8 + 3 * math.cos(phase - 0.7))
-            wrist = -2 + 2 * math.cos(phase - 1.3)
+            angles = (80 + math.sin(phase), 145 + 5 * math.sin(phase + 0.6),
+                      16 + 6 * math.sin(phase - 0.1))
+            wrist = -8 + 6 * math.sin(phase - 1.3)
         elif name == "Wave":
             angles = stroke_path(t, [
                 (0, idle), (0.10, (70, 60, 85)), (0.24, (78 if side == "L" else 84, 140, 8)),
@@ -351,10 +365,17 @@ def animate_arms(rig, name, t):
             angles = (68, 20, 25 + 30 * math.sin(math.pi * t) ** 2)
         # Pose keys are degrees: shoulder drop, forward swing, elbow hinge bend.
         drop, swing, bend = map(math.radians, angles)
-        clavicle_swing = max(0, swing - math.radians(55)) * 0.18
+        # Share more overhead rotation with the shoulder girdle during dives.
+        share = 0.225 if name == "Dive" else 0.18
+        clavicle_swing = max(0, swing - math.radians(55)) * share
+
         clavicle = rig.pose.bones[f"Clavicle_{side}"]
-        local = clavicle.bone.matrix_local.to_quaternion().inverted() @ Vector((0, 1, 0))
-        clavicle.rotation_quaternion = Quaternion(local, -clavicle_swing)
+        clavicle_rest = clavicle.bone.matrix_local.to_quaternion()
+        shoulder = Quaternion((0, 1, 0), -clavicle_swing)
+        if name in SWIMMING_CLIPS:
+            shoulder = shoulder_motion(name, phase, sign, front) @ shoulder
+            curl += 0.035 * (1 - math.cos(phase - 1.6))
+        clavicle.rotation_quaternion = clavicle_rest.inverted() @ shoulder @ clavicle_rest
         upper = rig.pose.bones[f"UpperArm_{side}"]
         rest = upper.bone.matrix_local.to_quaternion()
         rotation = Quaternion((0, 1, 0), -(swing - clavicle_swing)) @ Quaternion(shoulder_axis, sign * drop)

@@ -136,12 +136,10 @@ pub fn player_swimming(world: &mut World, dt: f32, mut input: Input) {
         sabrina.motion.velocity + (desired - sabrina.motion.velocity) * (dt * 9.0).min(1.0);
     sabrina.motion.pos = bounds(sabrina.motion.pos + sabrina.motion.velocity * dt);
     sabrina.motion.pos.y = sabrina.motion.pos.y.max(3.2);
-    if sabrina.motion.velocity.x.abs() > 0.25 {
-        sabrina.swimming.facing = if sabrina.motion.velocity.x < 0.0 {
-            -1.0
-        } else {
-            1.0
-        }
+    // A vertical stroke adds sideways sway to velocity. Only deliberate
+    // horizontal steering should turn Sabrina around during a dive.
+    if input.movement.x.abs() > 0.04 && sabrina.vitality.stunned <= 0.0 {
+        sabrina.swimming.facing = input.movement.x.signum();
     }
     let mut moving = ((sabrina.motion.velocity.length() - 0.3) / 3.5).clamp(0.0, 1.0);
     let mut heading = sabrina

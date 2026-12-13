@@ -55,6 +55,23 @@ def check_elbows(pose, sections, clip, frame):
         )
 
 
+def check_swimming_joints(rig, clip, start, end):
+    """Check local motion so a rigid torso carried by the root cannot pass."""
+    joints = ["Spine", "Chest", "Neck", "Head"]
+    for side in ("L", "R"):
+        joints.extend(f"{joint}_{side}" for joint in ("Clavicle", "UpperArm", "Forearm", "Hand"))
+    rotations = {joint: [] for joint in joints}
+    for frame in range(int(start), int(end) + 1):
+        bpy.context.scene.frame_set(frame)
+        for joint in joints:
+            rotations[joint].append(rig.pose.bones[joint].rotation_quaternion.normalized())
+    for joint, samples in rotations.items():
+        # q and -q represent the same pose.
+        angles = [2 * math.acos(min(1, abs(q.dot(samples[0])))) for q in samples]
+        assert max(angles) > math.radians(0.5), f"{clip}: locked {joint}"
+        assert angles[-1] < math.radians(0.1), f"{clip}: loop seam at {joint}"
+
+
 def main():
     rigs = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
     assert len(rigs) == 1 and rigs[0].get("asset_id") == "sabrina"
@@ -87,6 +104,8 @@ def main():
         for name in CLIPS:
             rig.animation_data.action = bpy.data.actions[name]
             start, end = rig.animation_data.action.frame_range
+            if name in ("Idle", "Swim", "Turn_Left", "Turn_Right", "Dive"):
+                check_swimming_joints(rig, name, start, end)
             ratios = []
             hands = []
             for frame in range(int(start), int(end) + 1):
