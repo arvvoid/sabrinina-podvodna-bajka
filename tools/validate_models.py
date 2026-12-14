@@ -341,7 +341,7 @@ def main():
                     for weight, index in zip(row_weights, row_indices) if weight > 0.01
                 )
                 triangles += len(values(document, binary, primitive["indices"])) // 3
-        budget = 65000 if name == "sabrina" else 12000 if name == "jellyfish" else 8000
+        budget = 70000 if name == "sabrina" else 12000 if name == "jellyfish" else 8000
         assert triangles <= budget, f"{name}: triangle budget exceeded ({triangles})"
         if name == "sabrina":
             assert required <= weighted_joints, (
@@ -424,6 +424,13 @@ def main():
     material = document["materials"][primitive["material"]]
     assert material.get("normalTexture")
     assert material["pbrMetallicRoughness"].get("baseColorTexture")
+    face = next(m for m in document["materials"] if m["name"] == "Sabrina_Face")
+    face_map = face["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+    hair_map = material["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+    textures = document["textures"]
+    assert textures[face_map]["source"] != textures[hair_map]["source"], (
+        "The hair atlas contains old eye and lip paint. Keep the face texture separate."
+    )
     print("Sabrina: textured sculpted groom, 25 weighted hair joints and pinned scalp OK")
     print(
         "Sabrina: neutral facial weights and bounded Blink/SoftSmile/Singing/Wonder morphs OK"

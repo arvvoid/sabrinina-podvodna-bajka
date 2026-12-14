@@ -4,7 +4,7 @@ Maintained Blender sources live in `art/`. They use packed textures and export t
 
 | Asset | Triangles | Bones | Clips |
 |---|---:|---:|---|
-| Sabrina | 61,601 | 90 | Idle, Swim, Turn_Left, Turn_Right, Sing, Wave, Hurt, Throw, Dive, Greeting |
+| Sabrina | 69,615 | 90 | Idle, Swim, Turn_Left, Turn_Right, Sing, Wave, Hurt, Throw, Dive, Greeting |
 | Each of 13 fish | 7,800 | 6 | Idle, Swim |
 | Jellyfish | 9,520 | 28 | Pulse, Nibble, Drift |
 | Reef | 150,000 | — | — |
@@ -28,11 +28,13 @@ Keep all 13 fish and the derived models in `assets/render_lods/`. They are runti
 
 ## Sabrina
 
-The maintained model uses 33 packed PBR images. The inner curls on `Sabrina_Groom` reuse clean blonde strands from the same texture atlas. Preserve their overlapping UV islands. Restoring the original mapping brings back a dark patch behind the shoulders. To inspect the underside, hide `Sabrina_Surface` and view the hair from the front in Material Preview.
+The maintained model uses 34 packed images. The inner curls on `Sabrina_Groom` reuse clean blonde strands from the same texture atlas. Preserve their overlapping UV islands. Restoring the original mapping brings back a dark patch behind the shoulders. To inspect the underside, hide `Sabrina_Surface` and view the hair from the front in Material Preview.
 
 The model has a mermaid-specific rig and a 12% longer tail. Torso proportions are unchanged.
 
 ### Face
+
+For skin, brows, eyelids and lips, paint on the packed `Sabrina_Complexion` image in `Sabrina_Face`. The original hair atlas still contains the old eye and lip paint. Keep it separate. The face uses custom normals for the transition from the nose to the cheeks. Check both three-quarter views under the same light and use `./tools/run.sh --capture-pose-idle --fullhd` to catch hard shadows beside the mouth.
 
 Edit the four relative shape keys on `Sabrina_Surface` in this order. The game blends them in `expression_weights` in `src/sabrina/src/assets.rs`.
 
@@ -42,6 +44,8 @@ Edit the four relative shape keys on `Sabrina_Surface` in this order. The game b
 | `SoftSmile` | Both mouth corners and the cheeks lift together. |
 | `Singing` | The jaw drops and the lips round around a visible opening. |
 | `Wonder` | The brows and upper lids lift slightly. |
+
+The extra topology around the eye sockets, nose, lips and chin gives the face its profile. Keep the rounded eyelids and the separate curves of the upper lip, lower lip and chin when simplifying the mesh. Check both side views at rest, mid-blink and while singing.
 
 Select the `Sabrina_Features` material slot to edit the irises, highlights, upper lashes and inner lip line. These use the `Color` corner attribute and follow the skin in every shape key. When sculpting `Sabrina_Face`, check the details from the side and at half weight for gaps or clipping. Keep the hairline pinned and save all four weights at zero. Use `./tools/run.sh --capture-hr-credits --fullhd` to check the smile under game lighting.
 
@@ -114,7 +118,7 @@ This creates two smaller meshes per asset without changing the source. LODs shar
 - Fish use `Root`, `Spine`, `Peduncle`, `Caudal`, `Fin_L` and `Fin_R`, with one material surface each.
 - Keep `Jelly_Skin` and `Jelly_Face` separate. Only the skin is translucent.
 - Preserve normals, UVs, vertex colors and normalized weights, with no more than four joint influences per vertex.
-- Sabrina's limits are 65K triangles, 96 bones and 2K textures. Fish textures are limited to 512px; the crystal stays below 3,100 triangles.
+- Sabrina's limits are 70K triangles, 96 bones and 2K textures. Fish textures are limited to 512px; the crystal stays below 3,100 triangles.
 
 Check materials, deformation and hair motion in the game, not just Blender. Use captures for close-ups and encounter views.
 
