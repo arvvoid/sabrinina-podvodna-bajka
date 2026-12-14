@@ -84,9 +84,16 @@ impl Options {
             assert!(
                 matches!(
                     options.capture.as_deref(),
-                    Some("demo" | "credits" | "hr-credits" | "it-credits")
+                    Some(
+                        "demo"
+                            | "pose-idle"
+                            | "pose-stroke"
+                            | "credits"
+                            | "hr-credits"
+                            | "it-credits"
+                    )
                 ),
-                "SABRINA_CAPTURE_FRAMES requires --capture-demo or --capture-credits"
+                "SABRINA_CAPTURE_FRAMES requires a demo, pose-idle, pose-stroke or credits capture"
             );
             let directory = std::path::PathBuf::from(directory);
             std::fs::create_dir_all(&directory)

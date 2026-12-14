@@ -138,13 +138,21 @@ pub fn sabrina_palm_offset() -> f32 {
 }
 
 // Follow the same bank, pitch and yaw as the rendered skeleton.
-fn project(s: &SabrinaEntity, [x, y, z]: [f32; 3]) -> CrystalOrbit {
+pub(crate) fn projected_offset(s: &SabrinaEntity, [x, y, z]: [f32; 3]) -> CrystalOrbit {
     let yz = v(y, z).rotate(s.maneuver.roll());
     let xy = v(x, yz.x).rotate(visual_pitch(s));
     let yaw = sabrina_visual_yaw(s);
     CrystalOrbit {
-        offset: s.motion.pos + v(xy.x * yaw.cos() + yz.y * yaw.sin(), xy.y),
-        depth: 0.5 - xy.x * yaw.sin() + yz.y * yaw.cos(),
+        offset: v(xy.x * yaw.cos() + yz.y * yaw.sin(), xy.y),
+        depth: yz.y * yaw.cos() - xy.x * yaw.sin(),
+    }
+}
+
+fn project(s: &SabrinaEntity, point: [f32; 3]) -> CrystalOrbit {
+    let relative = projected_offset(s, point);
+    CrystalOrbit {
+        offset: s.motion.pos + relative.offset,
+        depth: 0.5 + relative.depth,
     }
 }
 

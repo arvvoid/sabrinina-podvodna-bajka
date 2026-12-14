@@ -11,10 +11,19 @@ pub fn crystal_orbit(world: &World, seconds_behind: f32) -> CrystalOrbit {
         } else {
             1.0
         };
-    let scale = passage::scale(&world.sabrina);
+    // Orbit the lower ribs in the swimmer's frame. A screen-aligned ellipse
+    // used to cut through the curls on the far side and the head in a dive.
+    let s = &world.sabrina;
+    let scale = passage::scale(s);
+    // Cancel yaw around the orbit so a turn doesn't whip the crystal around.
+    let angle = phase + sabrina_visual_yaw(s);
+    let radius = 1.76;
+    let height = 0.75 + 0.12 * (phase * 2.0).sin();
+    let side = v(radius * angle.cos(), height).rotate(-55.0_f32.to_radians());
+    let point = contacts::projected_offset(s, [side.x, side.y, radius * angle.sin()]);
     CrystalOrbit {
-        offset: v(1.2 * phase.cos(), 0.85 + 0.28 * (phase * 2.0).sin()) * scale,
-        depth: passage::depth(&world.sabrina) + (0.2 + 0.85 * phase.sin()) * scale,
+        offset: point.offset * scale,
+        depth: passage::depth(s) + point.depth * scale,
     }
 }
 

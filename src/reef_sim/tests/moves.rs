@@ -127,8 +127,10 @@ fn arch_requires_proximity_and_never_sweeps_across_the_foreground() {
         assert!(depth > -24.0 && passage::scale(s) > 0.35);
         assert!((s.motion.pos - previous.sabrina.motion.pos).length() < 0.3);
         assert!((depth - passage::depth(&previous.sabrina)).abs() < 0.5);
-        assert!((shown.crystal.motion.pos - s.motion.pos).length() < 2.0);
-        assert!((shown.crystal.magic.depth - depth).abs() < 1.2);
+        // The entire orbit shrinks with Sabrina as she recedes behind the rocks.
+        let planar = (shown.crystal.motion.pos - s.motion.pos).length();
+        let distance = planar.hypot(shown.crystal.magic.depth - depth);
+        assert!((1.78..2.0).contains(&(distance / passage::scale(s))));
         if s.motion.pos.x.abs() < 8. {
             assert!(depth < -20.);
             crossed |= s.motion.pos.x.abs() < 0.15;

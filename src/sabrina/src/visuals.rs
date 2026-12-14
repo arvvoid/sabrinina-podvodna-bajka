@@ -1137,6 +1137,9 @@ fn capture(
     }
     let deadline = if options.school || kind == "demo" || kind == "pose-stroke" {
         20.0
+    } else if kind == "pose-idle" && options.capture_frames.is_some() {
+        // Include a full crystal orbit after the idle animation settles.
+        8.0
     } else if ui.screen == Screen::Credits && options.capture_frames.is_some() {
         crate::presentation::READING_LOOP + 0.5
     } else if ui.screen == Screen::Credits {

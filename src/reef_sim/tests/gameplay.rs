@@ -318,6 +318,33 @@ fn sting_stuns_and_terminal_state_is_frozen() {
 }
 
 #[test]
+fn resting_crystal_circles_clear_of_the_back_and_trail_follows_the_same_path() {
+    let mut world = world();
+    for yaw in [0.0, -1.5, -std::f32::consts::PI] {
+        for pitch in [-1.1, 0.0, 0.65] {
+            world.sabrina.swimming.yaw = yaw;
+            world.sabrina.swimming.pitch = pitch;
+            let heading = sabrina_visual_yaw(&world.sabrina);
+            let axis = pitch + 35.0_f32.to_radians();
+            for frame in 0..420 {
+                world.session.time = frame as f32 / 60.0;
+                let point = crystal_orbit(&world, 0.0);
+                let depth = point.depth - passage::depth(&world.sabrina);
+                // Undo the view rotation to measure the radius around her torso.
+                let side = v(point.offset.x, depth).rotate(heading);
+                let torso = v(side.x, point.offset.y).rotate(-axis);
+                assert!((0.62..0.88).contains(&torso.x));
+                assert!((1.74..1.78).contains(&torso.y.hypot(side.y)));
+                world.session.time += 0.05;
+                let trail = crystal_orbit(&world, 0.05);
+                assert!((point.offset - trail.offset).length() < 0.00001);
+                assert!((point.depth - trail.depth).abs() < 0.00001);
+            }
+        }
+    }
+}
+
+#[test]
 fn crystal_gathers_to_palm_before_release_at_every_heading() {
     for yaw in [0.0, -1.5, -std::f32::consts::PI] {
         for pitch in [-1.1, 0.0, 1.1] {

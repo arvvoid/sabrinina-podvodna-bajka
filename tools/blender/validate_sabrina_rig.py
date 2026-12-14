@@ -15,6 +15,28 @@ from mathutils import Quaternion, Vector
 CLIPS = ("Idle", "Swim", "Turn_Left", "Turn_Right", "Sing", "Wave", "Hurt", "Throw", "Dive", "Greeting")
 
 
+def check_hair_roots(rig, body, groom):
+    """The game stabilizes each first link against the animated chest."""
+    chain = ("Head", "Neck", "Chest", "Spine", "Root")
+    for child, parent in zip(chain, chain[1:]):
+        bone = rig.data.bones[child]
+        assert bone.parent.name == parent
+        assert np.allclose(bone.matrix_local.to_3x3(), bone.parent.matrix_local.to_3x3(), atol=1e-5)
+    for lane in range(5):
+        assert rig.data.bones[f"Hair_{lane}_1"].parent.name == "Head"
+
+    face = {tuple(body.data.vertices[i].co) for f in body.data.polygons
+            if body.data.materials[f.material_index].name == "Sabrina_Face" for i in f.vertices}
+    head = groom.vertex_groups["Head"].index
+    pins = np.array([sum(g.weight for g in v.groups if g.group == head) for v in groom.data.vertices])
+    seam = [v.index for v in groom.data.vertices if tuple(v.co) in face]
+    assert seam and min(pins[seam]) > 0.999, "Hairline must stay attached to the face"
+    for edge in groom.data.edges:
+        a, b = edge.vertices
+        distance = (groom.data.vertices[a].co - groom.data.vertices[b].co).length
+        assert abs(pins[a] - pins[b]) <= 8 * distance + 1e-5, "Abrupt scalp weight change"
+
+
 def elbow_sections(rig, body):
     """Measure two radial widths of a thin rest-space ring at each elbow."""
     rest = np.array([(*v.co, 1.0) for v in body.data.vertices])
@@ -100,6 +122,7 @@ def main():
     ]
     assert len(meshes) == 2
     body = bpy.data.objects["Sabrina_Surface"]
+    check_hair_roots(rig, body, bpy.data.objects["Sabrina_Groom"])
     sections = elbow_sections(rig, body)
     geometry = []
     for obj in meshes:

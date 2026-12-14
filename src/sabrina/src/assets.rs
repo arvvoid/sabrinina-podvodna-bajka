@@ -663,6 +663,9 @@ fn rig_ready(
         if spec.actor == Actor::Sabrina
             && let Ok(name) = names.get(entity)
         {
+            if matches!(name.as_str(), "Spine" | "Chest" | "Neck" | "Head") {
+                commands.entity(entity).insert(crate::hair::HairGuide);
+            }
             if name.starts_with("Hair_") {
                 let rotation = relative_rotation(entity, event.entity, &transforms, &parents);
                 if let Ok(transform) = transforms.get(entity) {

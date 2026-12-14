@@ -126,7 +126,7 @@ def weights(p, part, original):
     x, _, z = p
     side = "L" if x >= 0 else "R"
     if part == "hair":
-        if z >= 0.92 or (z > 0.835 and p.y < 0.015 and abs(x) < 0.06):
+        if z >= HAIR_LEVELS[0]:
             return {"Head": 1.0}
         lanes = pair_weights(x, [(v, i) for i, v in enumerate(HAIR_LANES)])
         levels = [(0.92, "Head")] + [
@@ -138,6 +138,18 @@ def weights(p, part, original):
             for segment, segment_weight in pair_weights(z, levels).items():
                 name = "Head" if segment == "Head" else f"Hair_{lane}_{segment}"
                 result[name] = result.get(name, 0) + lane_weight * segment_weight
+        # Keep the face seam pinned. Fade towards free curls over the
+        # nape and temples so turning the head cannot stretch a single row.
+        pin = (1 - smooth(0, 0.049, p.y)) * (1 - smooth(0.057, 0.098, abs(x))) * smooth(0.79, 0.848, z)
+        if pin > 0:
+            # Reserve one of glTF's four influences for the scalp even when
+            # the two neighbouring chains each span two segments.
+            pin += (1 - pin) * result.pop("Head", 0)
+            free = sorted(result.items(), key=lambda item: -item[1])[:3]
+            total = sum(w for _, w in free)
+            if total == 0:
+                return {"Head": 1.0}
+            return {"Head": pin, **{n: (1 - pin) * w / total for n, w in free}}
         return result
     if part == "face":
         return {"Head": 1.0}
@@ -683,6 +695,23 @@ def refine_head(rig):
     rig["adult_head_refined"] = True
 
 
+def reweight_hair_roots():
+    """Update only the attachment band in the maintained, tilted rest pose."""
+    groom = bpy.data.objects["Sabrina_Groom"]
+    back = Vector((-math.sin(TILT), 0, math.cos(TILT)))
+    crown = Vector((math.cos(TILT), 0, math.sin(TILT)))
+    for v in groom.data.vertices:
+        height = v.co.dot(crown) / SCALE + WAIST
+        if not 0.79 <= height < HAIR_LEVELS[0]:
+            continue
+        p = Vector((v.co.y / SCALE, v.co.dot(back) / SCALE, height))
+        for group in list(v.groups):
+            groom.vertex_groups[group.group].remove([v.index])
+        for name, weight in weights(p, "hair", {}).items():
+            if weight > 0:
+                groom.vertex_groups[name].add([v.index], weight, "REPLACE")
+
+
 def repair_elbows(rig):
     """Preserve existing artwork/actions; add only elbow support weights and tracks."""
     previous_action = rig.animation_data.action
@@ -747,6 +776,13 @@ def repair_elbows(rig):
 
 def main():
     arguments = sys.argv[sys.argv.index("--") + 1:]
+    if arguments == ["--hair-roots"]:
+        rigs = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
+        if len(rigs) != 1 or rigs[0].get("asset_id") != "sabrina" or not bpy.data.filepath:
+            raise RuntimeError("Open the maintained Sabrina source before updating hair roots")
+        reweight_hair_roots()
+        bpy.ops.wm.save_as_mainfile(filepath=bpy.data.filepath)
+        return
     if arguments == ["--greeting"]:
         rig, = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
         if rig.get("asset_id") != "sabrina" or not bpy.data.filepath:
