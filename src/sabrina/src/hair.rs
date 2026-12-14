@@ -37,7 +37,14 @@ fn clearance(back_pitch: f32, inward_bend: f32, idle: f32) -> f32 {
     let swimming = (0.56 * back_pitch - 0.008).max(-0.112);
     let settled = (0.6 * back_pitch - 0.012).max(-0.045);
     let minimum = swimming.lerp(settled, idle);
-    (minimum + inward_bend).max(0.0)
+    // Ease into contact so a curl doesn't stop abruptly against the back.
+    let bend = minimum + inward_bend;
+    let margin = 0.025;
+    if bend.abs() < margin {
+        (bend + margin).powi(2) / (4.0 * margin)
+    } else {
+        bend.max(0.0)
+    }
 }
 
 #[derive(Component)]
@@ -140,13 +147,19 @@ fn target_angle(
     let drag = [0.0, 0.09, 0.07, -0.04, -0.05][i] * (effort - 0.42) * (1.0 - idle);
     // Let a ripple travel down each lock. Adjacent locks share the current
     // but reach its crest at slightly different times.
-    let phase = time * 2.15 - i as f32 * (1.22 - 0.13 * idle) + lane as f32 * (0.43 + 0.21 * idle);
-    let swimming = [0.018, 0.06, 0.12, 0.19, 0.23][i] * (0.72 + 0.28 * effort);
-    let settled = [0.035, 0.10, 0.155, 0.235, 0.29][i];
+    let phase = time * 2.15 - i as f32 * (1.10 - 0.10 * idle) + lane as f32 * (0.43 + 0.21 * idle);
+    let swimming = [0.018, 0.06, 0.133, 0.206, 0.238][i] * (0.72 + 0.28 * effort);
+    let settled = [0.035, 0.10, 0.17, 0.252, 0.315][i];
     let sway =
         Vec2::new(phase.sin(), (phase * 0.78 + 1.0).sin() * 0.45) * swimming.lerp(settled, idle);
+    // A slower current crosses the loose ends from the other side. Its
+    // crest drifts relative to the main wave, even when she treads water.
+    let drift = time * 1.16 - i as f32 * 0.67 - lane as f32 * 0.32;
+    let curl = Vec2::new(drift.sin(), drift.cos()) * [0.0, 0.0, 0.012, 0.022, 0.03][i];
     let inertia = impulse * [0.0, 0.37, 0.45, 0.72, 0.92][i];
-    (sway + inertia - Vec2::X * drag) * motion_scale
+    // Keep a sudden turn from folding the tips when both crests coincide.
+    let bend = sway + curl + inertia - Vec2::X * drag;
+    bend.clamp(Vec2::splat(-0.355), Vec2::splat(0.355)) * motion_scale
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -626,6 +639,22 @@ mod tests {
         assert!(idle(0.0, 0, 5).distance(idle(1.5, 0, 5)) > 0.4);
         assert!(idle(0.0, 2, 1).length() < 0.04);
         assert_ne!(idle(0.0, 0, 4), idle(0.0, 4, 4));
+    }
+
+    #[test]
+    fn curls_ease_into_contact_and_drift_between_strokes() {
+        // The extra lift eases in before the free swing reaches the back.
+        let contact = |bend: f32| clearance(0.0, bend + 0.008, 0.0);
+        assert_eq!(contact(-0.03), 0.0);
+        assert!(contact(0.0) > 0.0 && contact(0.0) < 0.01);
+        assert!((contact(0.03) - 0.03).abs() < 1e-6);
+
+        // After one pitch cycle the ends still drift, but the roots haven't
+        // acquired any extra lift from this secondary motion.
+        let period = std::f32::consts::TAU / 2.15;
+        let pitch = |time, link| target_angle(time, 0.0, 1.0, 1.0, Vec2::ZERO, 0, link).x;
+        assert!((pitch(period, 1) - pitch(0.0, 1)).abs() < 1e-5);
+        assert!((pitch(period, 5) - pitch(0.0, 5)).abs() > 0.01);
     }
 
     #[test]

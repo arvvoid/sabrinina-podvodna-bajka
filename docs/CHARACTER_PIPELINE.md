@@ -36,6 +36,8 @@ Edit this source directly. `rig_sabrina.py` is a model-specific import and repai
 
 Preserve the hand-shaped inner elbows and the filled areas across the upper back, nape and shoulders in the Blender source. The Shoulder bones follow the upper arms and cancel 48% of their axial twist at the shoulder cap. Their influence fades out before the elbow. Both Shoulder and Elbow are skin supports outside the chain that positions the hands.
 
+Keep the softened palm normals and the local UV corrections on the left thumb and right fingers. Check both palms with the idle pose lit from above, then inspect the backs of the hands in the rest pose.
+
 Targeted options are available when needed:
 
 | Option | Purpose |
