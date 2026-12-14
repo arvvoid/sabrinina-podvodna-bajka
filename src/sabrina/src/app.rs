@@ -88,12 +88,13 @@ impl Options {
                         "demo"
                             | "pose-idle"
                             | "pose-stroke"
+                            | "pose-face-sing"
                             | "credits"
                             | "hr-credits"
                             | "it-credits"
                     )
                 ),
-                "SABRINA_CAPTURE_FRAMES requires a demo, pose-idle, pose-stroke or credits capture"
+                "SABRINA_CAPTURE_FRAMES requires a demo, pose-idle, pose-stroke, pose-face-sing or credits capture"
             );
             let directory = std::path::PathBuf::from(directory);
             std::fs::create_dir_all(&directory)
@@ -521,6 +522,15 @@ fn tick(
     mut demo_tick: Local<u32>,
     mut previous: ResMut<crate::presentation::Previous>,
 ) {
+    // Advance the facial animation while holding the singing close-up.
+    if ui.loaded
+        && !ui.paused()
+        && options.capture_frames.is_some()
+        && options.capture.as_deref() == Some("pose-face-sing")
+    {
+        simulation.0.session.time += 1.0 / 60.0;
+        return;
+    }
     if !ui.loaded
         || ui.paused()
         || options.capture.as_deref().is_some_and(|k| {

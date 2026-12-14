@@ -58,6 +58,7 @@ EXPECTED = {
 }
 FORMATS = {5120: "b", 5121: "B", 5122: "h", 5123: "H", 5125: "I", 5126: "f"}
 WIDTHS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+BRAID = tuple(f"Hair_0_{i}" for i in range(1, 11))
 
 
 def read_glb(path):
@@ -208,6 +209,71 @@ def validate_crystal():
     print(f"ocean_crystal: {triangles} triangles; centered scale, embedded 1K maps OK")
 
 
+def validate_groom(document, binary, mesh):
+    """The opaque braid and the cutout strands share a single skin and no morphs."""
+    primitives = mesh["primitives"]
+    assert len(primitives) == 2, "Expected one sculpted hair surface and one set of hair cards"
+    joints = [document["nodes"][j]["name"] for j in document["skins"][0]["joints"]]
+    allowed = {"Head", *BRAID}
+    triangles = 0
+    for primitive in primitives:
+        material = document["materials"][primitive["material"]]
+        name = material["name"]
+        assert not primitive.get("targets"), "Hair must not duplicate facial morph targets"
+        count = document["accessors"][primitive["indices"]]["count"]
+        assert count > 0 and count % 3 == 0, f"{name}: missing hair triangles"
+        triangles += count // 3
+        attributes = primitive["attributes"]
+        assert "TANGENT" in attributes, "Anisotropic lighting requires exported tangents"
+        tangents = values(document, binary, attributes["TANGENT"])
+        assert all(
+            abs(sum(x * x for x in tangent[:3]) - 1) < 0.001
+            and abs(abs(tangent[3]) - 1) < 0.001
+            for tangent in tangents
+        ), f"{name}: invalid hair tangent basis"
+        weights = values(document, binary, attributes["WEIGHTS_0"])
+        indices = values(document, binary, attributes["JOINTS_0"])
+        assert len(tangents) == len(weights), f"{name}: missing vertex tangents"
+        influences = [
+            {joints[i]: w for i, w in zip(row_indices, row_weights) if w > 0.0001}
+            for row_indices, row_weights in zip(indices, weights)
+        ]
+        assert all(row.keys() <= allowed for row in influences), (
+            f"{name}: hair must not inherit arm, torso or tail weights"
+        )
+        texture = material["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+        image = document["images"][document["textures"][texture]["source"]]
+        if name == "Sabrina_Wisps":
+            assert material.get("alphaMode") == "MASK" and material.get("doubleSided"), (
+                "Hair cards need two-sided alpha masking"
+            )
+            assert 0 < material.get("alphaCutoff", 0.5) < 1
+            view = document["bufferViews"][image["bufferView"]]
+            # PNG IHDR color types 4 and 6 carry grayscale+alpha and RGBA.
+            assert image["mimeType"] == "image/png" and binary[view.get("byteOffset", 0) + 25] in (4, 6), (
+                "Hair cards need a texture with an alpha channel"
+            )
+            continue
+        assert material.get("alphaMode", "OPAQUE") == "OPAQUE"
+        assert material.get("normalTexture"), "Missing baked hair detail"
+        assert image_size(document, binary, image) == (2048, 2048), "Expected a 2K hair atlas"
+        assert sum(row.get("Head", 0) > 0.999 for row in influences) > 100, (
+            "Scalp and face-adjacent roots must stay pinned to Head"
+        )
+        for bone in BRAID:
+            assert any(row.get(bone, 0) > 0.01 for row in influences), f"Unweighted braid link {bone}"
+    assert triangles < 25000, "Hair triangle budget exceeded"
+    assert all(
+        not document["nodes"][channel["target"]["node"]]["name"].startswith("Hair_")
+        for animation in document["animations"]
+        for channel in animation["channels"]
+    ), "Runtime braid movement must not compete with baked hair animation tracks"
+    print(
+        f"Sabrina: {triangles} hair triangles, masked wisps, "
+        f"{len(BRAID)} weighted braid links and pinned scalp OK"
+    )
+
+
 def main():
     for name, (clips, bones) in EXPECTED.items():
         path = ROOT / f"assets/models/{name}.glb"
@@ -232,7 +298,10 @@ def main():
                 for token in ("thigh", "calf", "knee", "foot", "toe", "ankle")
             ), "Mermaid must not retain humanoid leg joints"
             required = {f"Tail_{i}" for i in range(1, 7)}
-            required |= {f"Hair_{lane}_{segment}" for lane in range(5) for segment in range(1, 6)}
+            assert {n for n in names if n.startswith("Hair_")} == set(BRAID), (
+                "Expected one ten-joint braid"
+            )
+            required.update(BRAID)
             required |= {
                 f"{finger}_{side}_{segment}"
                 for finger in ("Thumb", "Index", "Mid", "Ring", "Pinky")
@@ -246,10 +315,12 @@ def main():
             required |= {f"{fin}_{side}" for fin in ("Fluke", "FlukeTip") for side in ("L", "R")}
             required |= {f"Elbow_{side}" for side in ("L", "R")}
             assert required <= names, f"Mermaid missing anatomical joints: {required - names}"
-            for prefix, count in [("Tail", 6)] + [(f"Hair_{lane}", 5) for lane in range(5)]:
-                for segment in range(2, count + 1):
-                    parent = document["nodes"][by_name[f"{prefix}_{segment - 1}"]]
-                    assert by_name[f"{prefix}_{segment}"] in parent.get("children", [])
+            tail = [f"Tail_{i}" for i in range(1, 7)]
+            for chain in (tail, ("Head", *BRAID)):
+                for parent, child in zip(chain, chain[1:]):
+                    assert by_name[child] in document["nodes"][by_name[parent]].get("children", []), (
+                        f"{child} must inherit {parent}"
+                    )
             for side in ("L", "R"):
                 shoulder = document["nodes"][by_name["Clavicle_" + side]]
                 assert by_name["UpperArm_" + side] in shoulder.get(
@@ -360,7 +431,7 @@ def main():
         names = {
             document["materials"][p["material"]]["name"] for p in mesh["primitives"]
         }
-        if names == {"Sabrina_Hair"}:
+        if names == {"Sabrina_Hair", "Sabrina_Wisps"}:
             hair_meshes.append(mesh)
             continue
         facial_meshes.append(mesh)
@@ -393,56 +464,15 @@ def main():
                 else:
                     assert maximum < 0.00001, f"{expressions[index]} leaks into {surface}"
     assert len(facial_meshes) == len(hair_meshes) == 1
-    hair = hair_meshes[0]
-    assert len(hair["primitives"]) == 1, "Hair ribbons must share one material surface"
-    primitive = hair["primitives"][0]
-    assert not primitive.get("targets"), "Hair must not duplicate facial morph targets"
-    assert 10000 < len(values(document, binary, primitive["indices"])) // 3 < 25000
-    attributes = primitive["attributes"]
-    assert "TANGENT" in attributes, "Anisotropic lighting requires exported tangents"
-    tangents = values(document, binary, attributes["TANGENT"])
-    assert all(
-        abs(sum(x * x for x in tangent[:3]) - 1) < 0.001
-        and abs(abs(tangent[3]) - 1) < 0.001
-        for tangent in tangents
-    ), "Invalid hair tangent basis"
-    weights = values(document, binary, attributes["WEIGHTS_0"])
-    indices = values(document, binary, attributes["JOINTS_0"])
-    joints = document["skins"][0]["joints"]
-    assert sum(
-        any(document["nodes"][joints[i]]["name"] == "Head" and w > 0.999
-            for i, w in zip(row_indices, row_weights))
-        for row_indices, row_weights in zip(indices, weights)
-    ) > 100, "Scalp and face-adjacent roots must stay pinned to Head"
-    weighted = {
-        document["nodes"][joints[index]]["name"]
-        for row_weights, row_indices in zip(weights, indices)
-        for weight, index in zip(row_weights, row_indices) if weight > 0.0001
-    }
-    assert {f"Hair_{lane}_{segment}" for lane in range(5) for segment in range(1, 6)} <= weighted
-    assert all(
-        weight < 0.0001
-        or document["nodes"][joints[index]]["name"] == "Head"
-        or document["nodes"][joints[index]]["name"].startswith("Hair_")
-        for row_weights, row_indices in zip(weights, indices)
-        for weight, index in zip(row_weights, row_indices)
-    ), "Hair must not inherit arm or tail skin weights"
-    assert all(
-        not document["nodes"][channel["target"]["node"]]["name"].startswith("Hair_")
-        for animation in document["animations"]
-        for channel in animation["channels"]
-    ), "Runtime spring chains must not compete with baked hair animation tracks"
-    material = document["materials"][primitive["material"]]
-    assert material.get("normalTexture")
-    assert material["pbrMetallicRoughness"].get("baseColorTexture")
+    validate_groom(document, binary, hair_meshes[0])
     face = next(m for m in document["materials"] if m["name"] == "Sabrina_Face")
     face_map = face["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+    material = next(m for m in document["materials"] if m["name"] == "Sabrina_Hair")
     hair_map = material["pbrMetallicRoughness"]["baseColorTexture"]["index"]
     textures = document["textures"]
     assert textures[face_map]["source"] != textures[hair_map]["source"], (
-        "The hair atlas contains old eye and lip paint. Keep the face texture separate."
+        "Keep the hair atlas separate from the complexion texture."
     )
-    print("Sabrina: textured sculpted groom, 25 weighted hair joints and pinned scalp OK")
     print(
         "Sabrina: neutral facial weights and bounded Blink/SoftSmile/Singing/Wonder morphs OK"
     )

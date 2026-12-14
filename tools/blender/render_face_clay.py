@@ -5,7 +5,6 @@ import math
 import sys
 from pathlib import Path
 
-import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
@@ -18,23 +17,6 @@ rig.data.pose_position = "REST"
 for obj in scene.objects:
     if obj.type in {"MESH", "LIGHT"} and obj != body:
         obj.hide_render = True
-
-# A few painted strands belong to the body mesh. Isolate the actual skin
-# for this review so those strands don't obscure the temples and ears.
-mesh = body.data
-owned = mesh.attributes.get("head_build")
-if owned is not None:
-    strands = [
-        f.index for f in mesh.polygons
-        if mesh.materials[f.material_index].name == "Sabrina_Face" and not owned.data[f.index].value
-    ]
-    edit = bmesh.new()
-    edit.from_mesh(mesh)
-    edit.faces.ensure_lookup_table()
-    bmesh.ops.delete(edit, geom=[edit.faces[i] for i in strands], context="FACES")
-    edit.to_mesh(mesh)
-    edit.free()
-    mesh.update()
 
 clay = bpy.data.materials.new("Review clay")
 clay.use_nodes = True
@@ -88,7 +70,7 @@ def render(name, yaw, light, elevation=0):
 
 
 keys = body.data.shape_keys.key_blocks
-for label, smile, singing in [("rest", 0, 0), ("smile", 0.9, 0), ("sing", 0.07, 0.78)]:
+for label, smile, singing in [("rest", 0, 0), ("smile", 0.9, 0.165), ("sing", 0.07, 0.78)]:
     keys["Blink"].value = keys["Wonder"].value = 0
     keys["SoftSmile"].value = smile
     keys["Singing"].value = singing
@@ -107,3 +89,14 @@ center = body.matrix_world.translation + up * 1.16 + front * 0.05
 camera.data.ortho_scale = 2.06
 for angle in (0, -55, 90, -90, 180):
     render(f"shoulders-{angle}", angle, angle - 40)
+
+
+# Review the entire silhouette in the same frame and neutral light.
+scene.render.resolution_y = 1180
+scene.render.resolution_x = 944
+camera.data.ortho_scale = 6.70
+center = body.matrix_world.translation - up * 1.08 + front * 0.08
+render("body-front", 0, -38)
+render("body-back", 180, 143)
+scene.render.resolution_x = 579
+render("body-side", -90, -56)

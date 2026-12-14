@@ -17,24 +17,49 @@ CLIPS = ("Idle", "Swim", "Turn_Left", "Turn_Right", "Sing", "Wave", "Hurt", "Thr
 
 
 def check_hair_roots(rig, body, groom):
-    """The game stabilizes each first link against the animated chest."""
+    """Keep the scalp rigid on the head and the braid free below the nape."""
     chain = ("Head", "Neck", "Chest", "Spine", "Root")
     for child, parent in zip(chain, chain[1:]):
         bone = rig.data.bones[child]
         assert bone.parent.name == parent
         assert np.allclose(bone.matrix_local.to_3x3(), bone.parent.matrix_local.to_3x3(), atol=1e-5)
-    for lane in range(5):
-        assert rig.data.bones[f"Hair_{lane}_1"].parent.name == "Head"
+    braid = [rig.data.bones[f"Hair_0_{i}"] for i in range(1, 11)]
+    assert {b.name for b in rig.data.bones if b.name.startswith("Hair_")} == {b.name for b in braid}
+    skull = rig.data.bones["Head"]
+    assert braid[0].parent == skull, "The braid must start on the head"
+    for parent, child in zip(braid, braid[1:]):
+        assert child.parent == parent and (child.head_local - parent.tail_local).length < 1e-5, (
+            f"Disconnected braid link {child.name}"
+        )
 
-    face = {tuple(body.data.vertices[i].co) for f in body.data.polygons
-            if body.data.materials[f.material_index].name == "Sabrina_Face" for i in f.vertices}
+    # The new cap overlaps the skull. The face no longer contains painted
+    # fringe triangles with coincident vertices at the hairline.
+    built = body.data.attributes["head_build"].data
+    assert all(
+        built[f.index].value for f in body.data.polygons
+        if body.data.materials[f.material_index].name == "Sabrina_Face"
+    ), "Old fringe remains on the face"
+    mesh = groom.data
+    to_rig = rig.matrix_world.inverted() @ groom.matrix_world
+    points = np.array([tuple(to_rig @ v.co) for v in mesh.vertices])
+    up = (skull.tail_local - skull.head_local).normalized()
+    front = Vector((0, 1, 0)).cross(up).normalized()
+    relative = points - np.array(skull.head_local)
+    height = relative @ np.array(up)
+    crown = height > 0.5 * skull.length
+    temples = (height > 0) & (relative @ np.array(front) > 0.1)
     head = groom.vertex_groups["Head"].index
-    pins = np.array([sum(g.weight for g in v.groups if g.group == head) for v in groom.data.vertices])
-    seam = [v.index for v in groom.data.vertices if tuple(v.co) in face]
-    assert seam and min(pins[seam]) > 0.999, "Hairline must stay attached to the face"
-    for edge in groom.data.edges:
+    pins = np.array([sum(g.weight for g in v.groups if g.group == head) for v in mesh.vertices])
+    assert crown.any() and temples.any() and np.all(pins[crown | temples] > 0.999), (
+        "Scalp, hairline and temple strands must stay pinned to Head"
+    )
+    tip = groom.vertex_groups[braid[-1].name].index
+    assert any(g.group == tip and g.weight > 0.5 for v in mesh.vertices for g in v.groups), (
+        "The free end must move with the final braid joint"
+    )
+    for edge in mesh.edges:
         a, b = edge.vertices
-        distance = (groom.data.vertices[a].co - groom.data.vertices[b].co).length
+        distance = (mesh.vertices[a].co - mesh.vertices[b].co).length
         assert abs(pins[a] - pins[b]) <= 8 * distance + 1e-5, "Abrupt scalp weight change"
 
 
@@ -50,7 +75,7 @@ def check_jaw_seam(body):
                 points.setdefault(tuple(mesh.vertices[i].co), set()).add(i)
 
     seam = face.keys() & neck.keys()
-    assert len(seam) >= 22, "The jaw and neck no longer meet along the full seam"
+    assert len(seam) == 52, "The jaw and neck no longer meet along the full seam"
     for position in seam:
         indices = face[position] | neck[position]
         weights = {
@@ -149,9 +174,18 @@ def check_mouth(mesh, mouth, front):
                 twins.setdefault(tuple(rest[i]), set()).add(i)
     rim = np.array([tuple(rest[i]) in twins for i in mouth])
     assert rim.sum() >= 16, "Mouth interior must share the line where the lips meet"
+    # The upper and lower rims share positions until the jaw opens.
+    # Even a subpixel gap can expose isolated bright tooth pixels in game.
+    contacts = {}
+    for i in mouth[rim]:
+        contacts.setdefault(tuple(rest[i]), []).append(i)
+    pairs = [indices for indices in contacts.values() if len(indices) == 2]
+    assert len(pairs) * 2 + 2 == rim.sum(), "Only the two lip corners may be unpaired"
+    idle = blend(mesh, SoftSmile=0.32)
+    assert np.max(np.abs(np.diff(idle[pairs], axis=1))) < 1e-6, "Idle smile separates the lips"
     # Idle, greeting, transition into song and full singing.
     for smile, sing, wonder in (
-        (0.25, 0, 0), (0.9, 0, 0.3), (0.15, 0.55, 0.3),
+        (0.25, 0, 0), (0.9, 0, 0.3), (0.95, 0.165, 0.3), (0.15, 0.55, 0.3),
         (0.15, 0.55, 0), (0.07, 0.78, 0), (0, 1, 0),
     ):
         pose = blend(mesh, SoftSmile=smile, Singing=sing, Wonder=wonder)

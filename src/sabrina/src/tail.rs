@@ -91,7 +91,9 @@ fn bind(
     preferences: Res<Preferences>,
 ) {
     for (entity, surface, name) in &surfaces {
-        if surface.actor != Actor::Sabrina || name.0 == "Sabrina_Hair" {
+        if surface.actor != Actor::Sabrina
+            || matches!(name.0.as_str(), "Sabrina_Hair" | "Sabrina_Wisps")
+        {
             continue;
         }
         let tintable = is_tail(&name.0);
@@ -234,6 +236,7 @@ mod tests {
         let mut others = Vec::new();
         for name in [
             "Sabrina_Hair",
+            "Sabrina_Wisps",
             "Sabrina_Face",
             "Sabrina_Features",
             "Sabrina_Trim",
@@ -262,7 +265,7 @@ mod tests {
                 .id();
             if is_tail(name) {
                 tails.push(entity);
-            } else if name != "Sabrina_Hair" {
+            } else if !matches!(name, "Sabrina_Hair" | "Sabrina_Wisps") {
                 bodies.push(entity);
             } else {
                 others.push(entity);

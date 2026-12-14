@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Luka Dežulović
 // SPDX-License-Identifier: Apache-2.0
-//! Root-pinned, damped hair chains with stylized currents and inertial follow-through.
+//! A root-pinned braid with spring-damped flow and pose-dependent back clearance.
 use crate::{
     assets::{Actor, CharacterSurface},
     presentation::Presentation,
@@ -15,83 +15,106 @@ use bevy::{
     transform::TransformSystems,
 };
 
-pub(crate) const HAIR_CHAINS: usize = 5;
-pub(crate) const HAIR_SEGMENTS: usize = 5;
+pub(crate) const HAIR_SEGMENTS: usize = 10;
 
-/// These four joints share their rest axes, so their local rotations
-/// describe the back and the gaze independently of the swimmer's heading.
+/// Spine, chest, neck and head share their rest axes. In their local frame
+/// X points out of the back, Y follows the spine and Z runs across the body.
 #[derive(Component)]
 pub(crate) struct HairGuide;
 
-fn rest_pitch(lane: usize, segment: usize, idle: f32) -> f32 {
-    // Roll over the shoulders, drape along the back, then curl out at the tips.
-    let shoulder = lane.abs_diff(HAIR_CHAINS / 2) as f32 * 0.125;
-    let swimming: [f32; HAIR_SEGMENTS] = [-0.27 - shoulder, 0.245 + shoulder, 0.17, -0.135, -0.095];
-    let settled = [-0.19 - shoulder, 0.198 + shoulder, 0.14, -0.11, -0.095];
-    swimming[segment - 1].lerp(settled[segment - 1], idle)
-}
-
-fn clearance(back_pitch: f32, inward_bend: f32, idle: f32) -> f32 {
-    // Only lift a lock when its free swing would carry it into the back.
-    // The lower bound keeps the ends off the waist during deep dives.
-    let swimming = (0.56 * back_pitch - 0.008).max(-0.112);
-    let settled = (0.6 * back_pitch - 0.012).max(-0.045);
-    let minimum = swimming.lerp(settled, idle);
-    // Ease into contact so a curl doesn't stop abruptly against the back.
-    let bend = minimum + inward_bend;
-    let margin = 0.025;
-    if bend.abs() < margin {
-        (bend + margin).powi(2) / (4.0 * margin)
-    } else {
-        bend.max(0.0)
-    }
-}
-
 #[derive(Component)]
 pub(crate) struct HairBone {
-    lane: usize,
     segment: usize,
     rest: Quat,
-    pitch_axis: Vec3,
-    yaw_axis: Vec3,
     spring: Spring,
 }
 
 impl HairBone {
-    pub(crate) fn new(name: &str, rest: Quat, model_rotation: Quat) -> Option<Self> {
-        let (lane, segment) = name.strip_prefix("Hair_")?.split_once('_')?;
-        let lane: usize = lane.parse().ok()?;
-        let segment: usize = segment.parse().ok()?;
-        if lane >= HAIR_CHAINS || !(1..=HAIR_SEGMENTS).contains(&segment) {
-            return None;
-        }
-        Some(Self {
-            lane,
-            segment,
+    pub(crate) fn new(name: &str, rest: Quat) -> Option<Self> {
+        let segment: usize = name.strip_prefix("Hair_0_")?.parse().ok()?;
+        (1..=HAIR_SEGMENTS).contains(&segment).then(|| Self {
+            segment: segment - 1,
             rest,
-            pitch_axis: model_rotation.inverse() * Vec3::Z,
-            yaw_axis: model_rotation.inverse() * Vec3::Y,
             spring: Spring::default(),
         })
     }
+}
 
-    fn rotation(&self, head_to_chest: Quat, tail_lift: f32, clearance: f32, idle: f32) -> Quat {
-        // Keep the pivot attached to the scalp, but let the lengths follow
-        // the chest. Applying this more than once would overbend the chain.
-        let base = if self.segment == 1 {
-            head_to_chest * self.rest
-        } else {
-            self.rest
-        };
-        // Lift the lengths in an arc as the tail curls up behind her. This
-        // needs to follow the current pose even when the springs lag behind.
-        let i = self.segment - 1;
-        let lift = tail_lift * [0.06, 0.56, 0.56, 0.38, 0.23][i]
-            + clearance * [0.0, 0.8, 0.5, 0.15, 0.0][i];
-        let pitch = rest_pitch(self.lane, self.segment, idle) + self.spring.angle.x - lift;
-        base * Quat::from_axis_angle(self.pitch_axis, pitch)
-            * Quat::from_axis_angle(self.yaw_axis, self.spring.angle.y)
+/// Positions and orientations relative to the animated chest. Compute them
+/// from the local transforms before Bevy propagates this frame's pose.
+struct Torso {
+    head: Quat,
+    scalp: Vec3,
+    waist: Vec3,
+    chest_to_root: Quat,
+}
+
+impl Torso {
+    fn new(spine: Transform, chest: Transform, neck: Transform, head: Transform) -> Self {
+        Self {
+            head: neck.rotation * head.rotation,
+            scalp: neck.transform_point(head.translation),
+            waist: chest.rotation.inverse() * -chest.translation,
+            chest_to_root: spine.rotation * chest.rotation,
+        }
     }
+
+    /// The shoulder blades lift above the waist, and the neck narrows
+    /// above them. Blend to a separate contact plane at the tail root,
+    /// which can move under the braid during dives and turns.
+    fn clearance(&self, point: Vec3, radius: f32) -> f32 {
+        let y = point.y;
+        let shoulder =
+            0.145 + 0.075 * smoothstep(-0.02, 0.23, y) - 0.11 * smoothstep(0.65, 0.92, y);
+        let waist = self.chest_to_root * (point - self.waist);
+        (waist.x - 0.26).lerp(point.x - shoulder, smoothstep(-0.29, 0.15, y)) - radius
+    }
+
+    fn keep_clear(&self, start: Vec3, rotation: Quat, length: f32, radius: f32) -> Quat {
+        // Swing the link away from the back, without changing its length
+        // or twisting the weave. The soft contact zone keeps the ends from
+        // snapping as the swimmer rolls in and out of a turn.
+        let direction = rotation * Vec3::Y;
+        let distance = self.clearance(start + direction * length, radius);
+        let zone = 0.018;
+        if distance >= zone {
+            return rotation;
+        }
+        let push = if distance <= -zone {
+            -distance
+        } else {
+            (zone - distance).powi(2) / (4.0 * zone)
+        };
+        let along = (direction - Vec3::X * direction.x).normalize_or(Vec3::NEG_Y);
+        let swing = |x: f32| Vec3::X * x + along * (1.0 - x * x).sqrt();
+        let gap = |x| self.clearance(start + swing(x) * length, radius);
+        let mut x = (direction.x + push / length).min(1.0);
+        // A rotated waist or sloping shoulder can still intersect the tip
+        // after the initial push. Find the first clear swing toward +X.
+        if gap(x) < -1e-6 {
+            let mut inside = x;
+            x = 1.0;
+            for _ in 0..14 {
+                let mid = 0.5 * (inside + x);
+                if gap(mid) < 0.0 {
+                    inside = mid;
+                } else {
+                    x = mid;
+                }
+            }
+        }
+        Quat::from_rotation_arc(direction, swing(x)) * rotation
+    }
+}
+
+fn smoothstep(a: f32, b: f32, value: f32) -> f32 {
+    let t = ((value - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Fraction of the way from the nape to the tie.
+fn fraction(index: usize) -> f32 {
+    index as f32 / (HAIR_SEGMENTS - 1) as f32
 }
 
 #[derive(Default, Clone)]
@@ -117,9 +140,17 @@ impl Spring {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct MotionSample {
+    time: f32,
+    velocity: Vec2,
+    heading: Vec2,
+    head: Quat,
+}
+
 #[derive(Resource, Default, Clone)]
 struct HairMotion {
-    previous: Option<(f32, Vec2, Vec2)>,
+    previous: Option<MotionSample>,
     impulse: Vec2,
 }
 
@@ -133,33 +164,67 @@ fn angle_delta(current: f32, previous: f32) -> f32 {
         - std::f32::consts::PI
 }
 
-fn target_angle(
+impl HairMotion {
+    fn sample(&mut self, now: MotionSample) -> f32 {
+        let last = self.previous.replace(now).unwrap_or(now);
+        let dt = now.time - last.time;
+        if !(0.0..=0.5).contains(&dt) {
+            self.impulse = Vec2::ZERO;
+        } else if dt > 0.0 {
+            let acceleration = (now.velocity - last.velocity) / dt;
+            let turn = Vec2::new(
+                angle_delta(now.heading.x, last.heading.x),
+                angle_delta(now.heading.y, last.heading.y),
+            ) / dt;
+            // Relative neck rotations catch gaze changes even when Sabrina
+            // isn't swimming. Use the short arc across the yaw wrap.
+            let nod = (now.head * last.head.inverse()).to_scaled_axis() / dt;
+            let desired = Vec2::new(
+                0.068 * turn.x - 0.009 * acceleration.y - 0.079 * nod.z,
+                -0.055 * turn.y - 0.085 * nod.y + 0.004 * acceleration.x,
+            )
+            .clamp_length_max(0.44);
+            self.impulse = self.impulse.lerp(desired, 1.0 - (-dt * 5.0).exp());
+        }
+        dt
+    }
+}
+
+struct Water {
     time: f32,
     effort: f32,
     idle: f32,
+    tail_lift: f32,
     motion_scale: f32,
     impulse: Vec2,
-    lane: usize,
-    segment: usize,
-) -> Vec2 {
-    let i = segment - 1;
-    // At rest the middle sinks towards the back. Water draws it out at speed.
-    let drag = [0.0, 0.09, 0.07, -0.04, -0.05][i] * (effort - 0.42) * (1.0 - idle);
-    // Let a ripple travel down each lock. Adjacent locks share the current
-    // but reach its crest at slightly different times.
-    let phase = time * 2.15 - i as f32 * (1.10 - 0.10 * idle) + lane as f32 * (0.43 + 0.21 * idle);
-    let swimming = [0.018, 0.06, 0.133, 0.206, 0.238][i] * (0.72 + 0.28 * effort);
-    let settled = [0.035, 0.10, 0.17, 0.252, 0.315][i];
-    let sway =
-        Vec2::new(phase.sin(), (phase * 0.78 + 1.0).sin() * 0.45) * swimming.lerp(settled, idle);
-    // A slower current crosses the loose ends from the other side. Its
-    // crest drifts relative to the main wave, even when she treads water.
-    let drift = time * 1.16 - i as f32 * 0.67 - lane as f32 * 0.32;
-    let curl = Vec2::new(drift.sin(), drift.cos()) * [0.0, 0.0, 0.012, 0.022, 0.03][i];
-    let inertia = impulse * [0.0, 0.37, 0.45, 0.72, 0.92][i];
-    // Keep a sudden turn from folding the tips when both crests coincide.
-    let bend = sway + curl + inertia - Vec2::X * drag;
-    bend.clamp(Vec2::splat(-0.355), Vec2::splat(0.355)) * motion_scale
+}
+
+impl Water {
+    /// Angular offsets describe the tangent in the chest frame. A wave
+    /// therefore travels down the braid without accumulating ten bends.
+    fn current(&self, t: f32) -> Vec2 {
+        let phase = self.time * 2.15 - t * (3.8 - 0.45 * self.idle);
+        let amplitude = (0.024 + 0.282 * t * t) * (1.0 - 0.26 * self.effort);
+        let sway = Vec2::new(phase.sin(), 0.84 * (phase * 0.78 + 1.0).sin());
+        let drift = self.time * 1.16 - 2.4 * t;
+        let curl = Vec2::new(drift.sin(), drift.cos()) * (0.075 * t);
+        let inertia = self.impulse * (0.09 + 0.91 * t);
+        (sway * amplitude + curl + inertia).clamp_length_max(0.6) * self.motion_scale
+    }
+
+    fn orientation(&self, bone: &HairBone, bind: Quat, head: Quat) -> Quat {
+        let t = fraction(bone.segment);
+        // Share the change of direction over the first three joints. The
+        // nape follows the head, while the length settles behind the body.
+        let follow = 0.34 * (1.0 - smoothstep(0.0, 0.34, t));
+        let base = Quat::IDENTITY.slerp(head, follow) * bind;
+        let drag = (0.12 * (1.0 - self.idle) + 0.31 * self.effort) * smoothstep(0.0, 0.5, t);
+        // Raise the free end as the tail sweeps up, including on held poses.
+        let lift = self.tail_lift * (0.04 + 1.14 * smoothstep(0.04, 0.85, t));
+        Quat::from_rotation_z(drag + lift + bone.spring.angle.x)
+            * Quat::from_rotation_x(bone.spring.angle.y)
+            * base
+    }
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -219,7 +284,9 @@ fn bind(
     mut hair: ResMut<Assets<HairMaterial>>,
 ) {
     for (entity, surface, name, handle) in &surfaces {
-        if surface.actor != Actor::Sabrina || name.0 != "Sabrina_Hair" {
+        if surface.actor != Actor::Sabrina
+            || !matches!(name.0.as_str(), "Sabrina_Hair" | "Sabrina_Wisps")
+        {
             continue;
         }
         let Some(source) = standard.get(&handle.0) else {
@@ -227,7 +294,16 @@ fn bind(
             continue;
         };
         let mut base = source.clone();
-        base.alpha_mode = AlphaMode::Opaque;
+        // Keep full depth coverage on the braid. Only the thin ribbons
+        // use fractional coverage, so a strand can fade below a pixel.
+        if name.0 == "Sabrina_Wisps" {
+            base.alpha_mode = AlphaMode::Blend;
+            base.base_color = base.base_color.with_alpha(0.62);
+            base.cull_mode = None;
+            base.double_sided = true;
+        } else {
+            base.alpha_mode = AlphaMode::Opaque;
+        }
         base.metallic = 0.0;
         base.perceptual_roughness = 0.43;
         base.reflectance = 0.4;
@@ -284,84 +360,86 @@ fn flow(
     if bones.is_empty() {
         return;
     }
-    // Neck and Head have aligned rest axes in Sabrina's rig. Sample their
-    // local rotations after animation blends and gameplay gaze corrections.
-    let mut spine = Quat::IDENTITY;
-    let mut chest = Quat::IDENTITY;
-    let mut neck = Quat::IDENTITY;
-    let mut head = Quat::IDENTITY;
+    // Sample the current blended pose after gameplay gaze corrections.
+    let mut spine = Transform::IDENTITY;
+    let mut chest = Transform::IDENTITY;
+    let mut neck = Transform::IDENTITY;
+    let mut head = Transform::IDENTITY;
     for (name, transform) in &joints {
         match name.as_str() {
-            "Spine" => spine = transform.rotation,
-            "Chest" => chest = transform.rotation,
-            "Neck" => neck = transform.rotation,
-            "Head" => head = transform.rotation,
+            "Spine" => spine = *transform,
+            "Chest" => chest = *transform,
+            "Neck" => neck = *transform,
+            "Head" => head = *transform,
             _ => {}
         }
     }
-    let back_pitch = -(spine * chest).to_scaled_axis().z;
-    let head_to_chest = (neck * head).inverse();
+    let body = Torso::new(spine, chest, neck, head);
     let time = rendered.0.session.time;
     let sabrina = &rendered.0.sabrina;
-    let tail_lift = -(sabrina.maneuver.tail_bend(0) + sabrina.maneuver.tail_bend(1)).min(0.0);
-    let velocity = Vec2::new(sabrina.motion.velocity.x, sabrina.motion.velocity.y);
-    let heading = Vec2::new(sabrina.swimming.pitch, sabrina.swimming.yaw);
-    let (previous_time, previous_velocity, previous_heading) =
-        motion.previous.unwrap_or((time, velocity, heading));
-    let dt = time - previous_time;
-    if dt == 0.0 && ui.scene_paused() && motion.previous.is_some() {
+    if motion.previous.is_some_and(|last| last.time == time) && ui.scene_paused() {
         return;
     }
-    motion.previous = Some((time, velocity, heading));
-    let reset = !(0.0..=0.5).contains(&dt);
-    if reset {
-        motion.impulse = Vec2::ZERO;
-    } else if dt > 0.0 {
-        let acceleration = (velocity - previous_velocity) / dt;
-        let turn = Vec2::new(
-            angle_delta(heading.x, previous_heading.x),
-            angle_delta(heading.y, previous_heading.y),
-        ) / dt;
-        let desired = Vec2::new(-turn.x * 0.035 - acceleration.y * 0.003, -turn.y * 0.018)
-            .clamp(Vec2::splat(-0.10), Vec2::splat(0.10));
-        motion.impulse = motion.impulse.lerp(desired, 1.0 - (-dt * 5.0).exp());
-    }
-    let motion_scale = if preferences.reduced_motion {
-        0.25
-    } else {
-        1.0
-    };
+    let velocity = Vec2::new(sabrina.motion.velocity.x, sabrina.motion.velocity.y);
+    let heading = Vec2::new(
+        sabrina.swimming.pitch + sabrina.maneuver.flip(),
+        sabrina.swimming.yaw,
+    );
+    let dt = motion.sample(MotionSample {
+        time,
+        velocity,
+        heading,
+        head: body.head,
+    });
     let effort = (velocity.length() / 7.2).clamp(0.0, 1.0);
-    // Ease into a lower drape as she comes upright and loses forward speed.
-    let rest = ((heading.x - 0.2) / 0.45).clamp(0.0, 1.0) * (1.0 - 2.0 * effort).max(0.0);
-    let idle = rest * rest * (3.0 - 2.0 * rest);
-    let mut inward = [0.0; HAIR_CHAINS];
-    for (_, _, mut bone) in &mut bones {
-        if reset {
+    let rest =
+        ((sabrina.swimming.pitch - 0.2) / 0.45).clamp(0.0, 1.0) * (1.0 - 2.0 * effort).max(0.0);
+    let water = Water {
+        time,
+        effort,
+        idle: smoothstep(0.0, 1.0, rest),
+        tail_lift: -(sabrina.maneuver.tail_bend(0) + sabrina.maneuver.tail_bend(1)).min(0.0),
+        motion_scale: if preferences.reduced_motion {
+            0.25
+        } else {
+            1.0
+        },
+        impulse: motion.impulse,
+    };
+    // ECS iteration order needn't match the hierarchy. Child translations
+    // are the exported link lengths, so skinning follows the authored curve.
+    let mut chain = [None; HAIR_SEGMENTS];
+    for (entity, transform, mut bone) in &mut bones {
+        chain[bone.segment] = Some((entity, transform.translation));
+        if !(0.0..=0.5).contains(&dt) {
             bone.spring = Spring::default();
         } else if dt > 0.0 {
-            let target = target_angle(
-                time,
-                effort,
-                idle,
-                motion_scale,
-                motion.impulse,
-                bone.lane,
-                bone.segment,
-            );
-            // Roots respond first. The ends keep drifting after a stop.
-            let rate = 11.0 - 1.2 * bone.segment as f32;
-            bone.spring.advance(target, dt, rate);
+            let t = fraction(bone.segment);
+            bone.spring.advance(water.current(t), dt, 12.0 - 6.5 * t);
         }
-        // A bend near the scalp moves more of the lock than one near its tip.
-        let remaining = (HAIR_SEGMENTS + 1 - bone.segment) as f32 / HAIR_SEGMENTS as f32;
-        inward[bone.lane] += bone.spring.angle.x * remaining;
     }
-    // Project the whole lock once, leaving the springs and tip ripple free.
-    // A held pose can still be blending in even when simulation time is fixed.
-    for (_, mut transform, bone) in &mut bones {
-        let lift = clearance(back_pitch, inward[bone.lane], idle);
-        transform.rotation = bone.rotation(head_to_chest, tail_lift, lift, idle);
+    let mut bind = Quat::IDENTITY;
+    let mut parent = body.head;
+    let mut pivot = body.scalp;
+    for (i, link) in chain.iter().enumerate() {
+        let Some((entity, offset)) = *link else { break };
+        let Ok((_, mut transform, bone)) = bones.get_mut(entity) else {
+            break;
+        };
+        pivot += parent * offset;
+        bind *= bone.rest;
+        // The tip has no child, so use the adjoining link's length there.
+        let length = chain
+            .get(i + 1)
+            .copied()
+            .flatten()
+            .map_or(offset, |(_, v)| v)
+            .length();
+        let wanted = water.orientation(&bone, bind, body.head);
+        let radius = 0.095 - 0.045 * fraction(i);
+        let rotation = body.keep_clear(pivot, wanted, length.max(0.001), radius);
+        transform.rotation = parent.inverse() * rotation;
+        parent = rotation;
     }
 }
 
@@ -428,10 +506,33 @@ mod tests {
                     hurt: normal.clone(),
                 },
                 bevy::gltf::GltfMaterialName("Sabrina_Hair".into()),
+                MeshMaterial3d(normal.clone()),
+            ))
+            .id();
+        let card = app
+            .world_mut()
+            .spawn((
+                CharacterSurface {
+                    actor: Actor::Sabrina,
+                    normal: normal.clone(),
+                    hurt: normal.clone(),
+                },
+                bevy::gltf::GltfMaterialName("Sabrina_Wisps".into()),
                 MeshMaterial3d(normal),
             ))
             .id();
         app.update();
+        let wisp = app
+            .world()
+            .get::<MeshMaterial3d<HairMaterial>>(card)
+            .unwrap();
+        let wisps = app
+            .world()
+            .resource::<Assets<HairMaterial>>()
+            .get(&wisp.0)
+            .unwrap();
+        assert_eq!(wisps.base.alpha_mode, AlphaMode::Blend);
+        assert!(wisps.base.double_sided && wisps.base.cull_mode.is_none());
         let handle = app
             .world()
             .get::<MeshMaterial3d<HairMaterial>>(entity)
@@ -487,21 +588,13 @@ mod tests {
     }
 
     #[test]
-    fn hair_names_match_the_five_by_five_rig() {
-        for lane in 0..HAIR_CHAINS {
-            for segment in 1..=HAIR_SEGMENTS {
-                assert!(
-                    HairBone::new(
-                        &format!("Hair_{lane}_{segment}"),
-                        Quat::IDENTITY,
-                        Quat::IDENTITY
-                    )
-                    .is_some()
-                );
-            }
+    fn hair_names_match_the_braid() {
+        for segment in 1..=HAIR_SEGMENTS {
+            let bone = HairBone::new(&format!("Hair_0_{segment}"), Quat::IDENTITY).unwrap();
+            assert_eq!(bone.segment, segment - 1);
         }
-        for name in ["Head", "Hair_Back_1", "Hair_5_1", "Hair_0_0", "Hair_0_6"] {
-            assert!(HairBone::new(name, Quat::IDENTITY, Quat::IDENTITY).is_none());
+        for name in ["Head", "Hair_Back_1", "Hair_1_1", "Hair_0_0", "Hair_0_11"] {
+            assert!(HairBone::new(name, Quat::IDENTITY).is_none());
         }
     }
 
@@ -522,8 +615,8 @@ mod tests {
         let bone = app
             .world_mut()
             .spawn((
-                Transform::default(),
-                HairBone::new("Hair_0_1", Quat::IDENTITY, Quat::IDENTITY).unwrap(),
+                Transform::from_xyz(0.244, 0.177, -0.035),
+                HairBone::new("Hair_0_1", Quat::from_rotation_z(2.85)).unwrap(),
             ))
             .id();
         for step in 0..30 {
@@ -586,75 +679,124 @@ mod tests {
         );
     }
 
-    #[test]
-    fn head_turns_leave_the_free_hair_aligned_with_the_chest() {
-        let rest = Quat::from_rotation_z(3.1);
-        let neck = Quat::from_rotation_y(0.16);
-        let head = Quat::from_rotation_z(-0.88);
-        let correction = (neck * head).inverse();
-        for lane in 0..HAIR_CHAINS {
-            let root = HairBone::new(&format!("Hair_{lane}_1"), rest, rest).unwrap();
-            let child = HairBone::new(&format!("Hair_{lane}_2"), rest, Quat::IDENTITY).unwrap();
-            let bent = neck * head * root.rotation(correction, 0.0, 0.0, 0.0);
-            assert!(bent.angle_between(root.rotation(Quat::IDENTITY, 0.0, 0.0, 0.0)) < 0.001);
-            assert_eq!(
-                child.rotation(correction, 0.0, 0.0, 0.0),
-                child.rotation(Quat::IDENTITY, 0.0, 0.0, 0.0)
-            );
+    fn water() -> Water {
+        Water {
+            time: 0.0,
+            effort: 0.0,
+            idle: 1.0,
+            tail_lift: 0.0,
+            motion_scale: 1.0,
+            impulse: Vec2::ZERO,
         }
     }
 
     #[test]
-    fn tail_lift_clears_the_tips_without_pulling_the_roots_off_the_scalp() {
-        let mut straight = Quat::IDENTITY;
-        let mut curled = Quat::IDENTITY;
-        for segment in 1..=HAIR_SEGMENTS {
-            let bone = HairBone::new(&format!("Hair_2_{segment}"), Quat::IDENTITY, Quat::IDENTITY)
-                .unwrap();
-            straight *= bone.rotation(Quat::IDENTITY, 0.0, 0.0, 0.0);
-            curled *= bone.rotation(Quat::IDENTITY, 0.86, 0.0, 0.0);
-            if segment == 1 {
-                assert!(straight.angle_between(curled) < 0.06);
-            }
+    fn head_turns_carry_the_nape_and_release_the_length() {
+        let water = water();
+        let bind = Quat::from_rotation_z(2.85);
+        let turn = Quat::from_rotation_y(0.3) * Quat::from_rotation_z(-0.88);
+        let delta = |name| {
+            let bone = HairBone::new(name, bind).unwrap();
+            let moved = water.orientation(&bone, bind, turn);
+            moved.angle_between(water.orientation(&bone, bind, Quat::IDENTITY))
+        };
+        assert!(delta("Hair_0_1") > 0.2);
+        assert!(delta("Hair_0_2") < delta("Hair_0_1"));
+        assert!(delta("Hair_0_5") < 0.001);
+    }
+
+    #[test]
+    fn tail_lift_and_swimming_drag_clear_the_free_end() {
+        let still = water();
+        let curled = Water {
+            tail_lift: 0.86,
+            ..water()
+        };
+        let swim = Water {
+            idle: 0.0,
+            effort: 1.0,
+            ..water()
+        };
+        let bind = Quat::from_rotation_z(std::f32::consts::PI);
+        let delta = |water: &Water, name| {
+            let bone = HairBone::new(name, bind).unwrap();
+            let before = still.orientation(&bone, bind, Quat::IDENTITY);
+            let after = water.orientation(&bone, bind, Quat::IDENTITY);
+            (after * before.inverse()).to_scaled_axis().z
+        };
+        assert!(delta(&curled, "Hair_0_1").abs() < 0.05);
+        assert!(delta(&curled, "Hair_0_10") > 0.9);
+        assert_eq!(delta(&swim, "Hair_0_1"), 0.0);
+        assert!(delta(&swim, "Hair_0_7") > 0.4);
+    }
+
+    #[test]
+    fn contact_preserves_weave_and_length_at_the_shoulder_and_waist() {
+        let lift = Transform::from_xyz(0.0, 0.54, 0.0);
+        for (height, back, radius, bend) in [
+            (0.65, 0.315, 0.09, 0.0),
+            (-0.36, 0.32, 0.05, 0.0),
+            (-0.36, 0.32, 0.05, -0.4),
+        ] {
+            let spine = Transform::from_rotation(Quat::from_rotation_z(bend));
+            let torso = Torso::new(spine, lift, lift, Transform::IDENTITY);
+            let start = Vec3::new(back, height, 0.0);
+            let rotation = Quat::from_rotation_z(2.87);
+            let length = 0.16;
+            let tip = |rot: Quat| start + rot * Vec3::Y * length;
+            assert!(torso.clearance(start, radius) >= 0.0);
+            assert!(torso.clearance(tip(rotation), radius) < 0.0);
+            let contact = torso.keep_clear(start, rotation, length, radius);
+            assert!(torso.clearance(tip(contact), radius) > -0.0001);
+            assert!((start.distance(tip(contact)) - length).abs() < 0.0001);
+            assert!(contact.mul_vec3(Vec3::Z).distance(Vec3::Z) < 0.0001);
+            let free = start + Vec3::X * 0.3;
+            assert_eq!(torso.keep_clear(free, rotation, length, radius), rotation);
         }
-        assert!((curled * Vec3::NEG_X).y > 0.95);
-        assert!(straight.angle_between(curled) > 1.4);
     }
 
     #[test]
-    fn curls_settle_after_a_stop_and_only_lift_near_the_body() {
-        let target = |effort| target_angle(0.2, effort, 0.0, 1.0, Vec2::ZERO, 2, 2);
-        assert!(target(0.0).x > target(1.0).x);
-        assert_eq!(clearance(0.0, -0.1, 0.0), 0.0);
-        assert!(clearance(0.0, 0.1, 0.0) > 0.0);
-        assert!(clearance(0.15, 0.1, 0.0) > clearance(0.0, 0.1, 0.0));
-        assert!(clearance(-0.15, 0.1, 0.0) < clearance(0.0, 0.1, 0.0));
+    fn idle_current_reaches_the_tip_with_a_delay() {
+        let start = water();
+        let later = Water {
+            time: 1.5,
+            ..water()
+        };
+        assert!(start.current(1.0).distance(later.current(1.0)) > 0.25);
+        assert!(start.current(0.0).length() < 0.04);
+        assert!(start.current(1.0).length() > start.current(0.0).length());
+        let next = Water {
+            time: std::f32::consts::TAU / 2.15,
+            ..water()
+        };
+        assert!((start.current(0.0).x - next.current(0.0).x).abs() < 1e-5);
+        assert!((start.current(1.0).x - next.current(1.0).x).abs() > 0.01);
     }
 
     #[test]
-    fn idle_hair_hangs_closer_and_ripples_even_without_input() {
-        let idle =
-            |time, lane, segment| target_angle(time, 0.0, 1.0, 1.0, Vec2::ZERO, lane, segment);
-        assert!(rest_pitch(2, 1, 1.0).abs() < rest_pitch(2, 1, 0.0).abs());
-        assert!(idle(0.0, 0, 5).distance(idle(1.5, 0, 5)) > 0.4);
-        assert!(idle(0.0, 2, 1).length() < 0.04);
-        assert_ne!(idle(0.0, 0, 4), idle(0.0, 4, 4));
-    }
-
-    #[test]
-    fn curls_ease_into_contact_and_drift_between_strokes() {
-        // The extra lift eases in before the free swing reaches the back.
-        let contact = |bend: f32| clearance(0.0, bend + 0.008, 0.0);
-        assert_eq!(contact(-0.03), 0.0);
-        assert!(contact(0.0) > 0.0 && contact(0.0) < 0.01);
-        assert!((contact(0.03) - 0.03).abs() < 1e-6);
-
-        // After one pitch cycle the ends still drift, but the roots haven't
-        // acquired any extra lift from this secondary motion.
-        let period = std::f32::consts::TAU / 2.15;
-        let pitch = |time, link| target_angle(time, 0.0, 1.0, 1.0, Vec2::ZERO, 0, link).x;
-        assert!((pitch(period, 1) - pitch(0.0, 1)).abs() < 1e-5);
-        assert!((pitch(period, 5) - pitch(0.0, 5)).abs() > 0.01);
+    fn head_turn_and_acceleration_give_a_decaying_impulse() {
+        let mut motion = HairMotion::default();
+        let still = MotionSample {
+            time: 0.0,
+            velocity: Vec2::ZERO,
+            heading: Vec2::ZERO,
+            head: Quat::IDENTITY,
+        };
+        assert_eq!(motion.sample(still), 0.);
+        let turn = MotionSample {
+            time: 0.02,
+            head: Quat::from_rotation_y(0.1),
+            velocity: Vec2::Y,
+            ..still
+        };
+        motion.sample(turn);
+        assert!(motion.impulse.x < 0.0 && motion.impulse.y < 0.0);
+        let initial = motion.impulse.length();
+        motion.sample(MotionSample { time: 0.22, ..turn });
+        assert!(motion.impulse.length() < initial * 0.5);
+        motion.sample(still);
+        assert_eq!(motion.impulse, Vec2::ZERO);
+        assert!(angle_delta(-3.13, 3.13).abs() < 0.03);
     }
 
     #[test]
@@ -675,25 +817,27 @@ mod tests {
     }
 
     #[test]
-    fn currents_are_bounded_reduced_and_phase_delayed() {
-        for time in [0.0, 1.0, 30.0, 1000.0] {
-            for lane in 0..HAIR_CHAINS {
-                for segment in 1..=HAIR_SEGMENTS {
-                    let full = target_angle(time, 1.0, 0.0, 1.0, Vec2::ZERO, lane, segment);
-                    let reduced = target_angle(time, 1.0, 0.0, 0.25, Vec2::ZERO, lane, segment);
-                    assert!(full.length() < 0.31);
-                    assert!(reduced.distance(full * 0.25) < 0.00001);
-                    let extreme =
-                        target_angle(time, 1.0, 0.0, 1.0, Vec2::splat(0.10), lane, segment);
-                    assert!(extreme.abs().max_element() < 0.36);
+    fn currents_are_bounded_reduced_and_smooth_across_joints() {
+        for frame in 0..300 {
+            let full = Water {
+                time: frame as f32 / 30.0,
+                impulse: Vec2::new(0.32, -0.30),
+                ..water()
+            };
+            let reduced = Water {
+                motion_scale: 0.25,
+                ..full
+            };
+            for index in 0..HAIR_SEGMENTS {
+                let t = fraction(index);
+                let angle = full.current(t);
+                assert!(angle.length() <= 0.601);
+                assert!(reduced.current(t).distance(angle * 0.25) < 0.00001);
+                if index > 0 {
+                    assert!(angle.distance(full.current(fraction(index - 1))) < 0.26);
                 }
             }
         }
-        assert_ne!(
-            target_angle(1.0, 1.0, 0.0, 1.0, Vec2::ZERO, 0, 1),
-            target_angle(1.0, 1.0, 0.0, 1.0, Vec2::ZERO, 0, 5),
-        );
-        assert!(angle_delta(-3.13, 3.13).abs() < 0.03);
     }
 
     #[test]

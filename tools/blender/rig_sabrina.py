@@ -780,6 +780,8 @@ def main():
         rigs = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
         if len(rigs) != 1 or rigs[0].get("asset_id") != "sabrina" or not bpy.data.filepath:
             raise RuntimeError("Open the maintained Sabrina source before updating hair roots")
+        if rigs[0].get("hair_chains") == 1:
+            raise RuntimeError("The single braid is weighted by build_sabrina_braid.py")
         reweight_hair_roots()
         bpy.ops.wm.save_as_mainfile(filepath=bpy.data.filepath)
         return
