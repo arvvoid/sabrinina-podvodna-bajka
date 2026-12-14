@@ -5,6 +5,7 @@ import math
 import sys
 from pathlib import Path
 
+import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
@@ -17,6 +18,23 @@ rig.data.pose_position = "REST"
 for obj in scene.objects:
     if obj.type in {"MESH", "LIGHT"} and obj != body:
         obj.hide_render = True
+
+# A few painted strands belong to the body mesh. Isolate the actual skin
+# for this review so those strands don't obscure the temples and ears.
+mesh = body.data
+owned = mesh.attributes.get("head_build")
+if owned is not None:
+    strands = [
+        f.index for f in mesh.polygons
+        if mesh.materials[f.material_index].name == "Sabrina_Face" and not owned.data[f.index].value
+    ]
+    edit = bmesh.new()
+    edit.from_mesh(mesh)
+    edit.faces.ensure_lookup_table()
+    bmesh.ops.delete(edit, geom=[edit.faces[i] for i in strands], context="FACES")
+    edit.to_mesh(mesh)
+    edit.free()
+    mesh.update()
 
 clay = bpy.data.materials.new("Review clay")
 clay.use_nodes = True
@@ -39,11 +57,11 @@ head = rig.data.bones["Head"]
 up = (rig.matrix_world.to_3x3() @ (head.tail_local - head.head_local)).normalized()
 right = (body.matrix_world.to_3x3() @ Vector((0, 1, 0))).normalized()
 front = right.cross(up).normalized()
-center = body.matrix_world.translation + up * 1.61 + front * 0.16
+center = body.matrix_world.translation + up * 1.60 + front * 0.07
 bpy.ops.object.camera_add()
 camera = bpy.context.object
 camera.data.type = "ORTHO"
-camera.data.ortho_scale = 0.81
+camera.data.ortho_scale = 0.97
 scene.camera = camera
 bpy.ops.object.light_add(type="AREA")
 key = bpy.context.object
@@ -78,5 +96,14 @@ for label, smile, singing in [("rest", 0, 0), ("smile", 0.9, 0), ("sing", 0.07, 
         render(f"{label}-{view}", angle, -32)
     render(f"{label}-low", -54, -32, elevation=-16)
     if label == "rest":
+        for angle in (-135, 135, 180, 90, 53):
+            render(f"join-{angle}", angle, angle - 40, elevation=-8)
         for angle in (-70, 0, 70):
             render(f"light-{angle}", 0, angle)
+
+# Check the throat, collarbones and shoulder slope with the hair still hidden.
+keys["SoftSmile"].value = keys["Singing"].value = 0
+center = body.matrix_world.translation + up * 1.16 + front * 0.05
+camera.data.ortho_scale = 2.06
+for angle in (0, -55, 90, -90, 180):
+    render(f"shoulders-{angle}", angle, angle - 40)

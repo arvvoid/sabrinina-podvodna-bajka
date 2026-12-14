@@ -62,25 +62,107 @@ def check_jaw_seam(body):
             assert all(tuple(key.data[i].co) == position for i in indices), f"{key.name} moves the neck"
 
 
-def check_lip_clearance(mesh, lips, front):
-    """Catch the inner lip line sinking into the cheek or lower lip during a blend."""
-    faces = [tuple(f.vertices) for f in mesh.polygons
-             if mesh.materials[f.material_index].name == "Sabrina_Face"]
+def check_head_surface(mesh):
+    """Detect overlapping skin behind the ears, at the neck and around the lips."""
+    owned = mesh.attributes["head_build"].data
+    up = Vector((math.cos(math.radians(35)), 0, math.sin(math.radians(35))))
+    # Collapse the export splits at the UV and material boundaries for this check.
+    vertices = {}
+    faces = []
+    for polygon in mesh.polygons:
+        material = mesh.materials[polygon.material_index].name
+        if material == "Sabrina_Part_3":
+            if polygon.center.dot(up) < 1.235:
+                continue
+        elif material != "Sabrina_Face" or not owned[polygon.index].value:
+            continue
+        face = []
+        for i in polygon.vertices:
+            point = tuple(round(v, 6) for v in mesh.vertices[i].co)
+            face.append(vertices.setdefault(point, len(vertices)))
+        faces.append(face)
+    tree = BVHTree.FromPolygons(list(vertices), faces)
+    for i, j in tree.overlap(tree):
+        if i < j and set(faces[i]).isdisjoint(faces[j]):
+            raise AssertionError(f"Intersecting head or neck skin at faces {i} and {j}")
+
+
+def blend(mesh, **weights):
+    """Vertex positions with the given shape key weights applied."""
     keys = mesh.shape_keys.key_blocks
     rest = np.array([v.co[:] for v in keys["Basis"].data])
-    offsets = {name: np.array([v.co[:] for v in keys[name].data]) - rest
-               for name in ("SoftSmile", "Singing", "Wonder")}
+    pose = rest.copy()
+    for name, weight in weights.items():
+        pose += weight * (np.array([v.co[:] for v in keys[name].data]) - rest)
+    return pose
+
+
+def skin_tree(mesh, pose):
+    faces = [tuple(f.vertices) for f in mesh.polygons
+             if mesh.materials[f.material_index].name == "Sabrina_Face"]
+    return BVHTree.FromPolygons(pose, faces)
+
+
+def hidden(skin, pose, indices, front):
+    """Which of the given vertices have skin between them and a viewer in front."""
+    covered = []
+    for i in indices:
+        hit, _, _, distance = skin.ray_cast(Vector(pose[i]) + front, -front)
+        covered.append(hit is not None and distance < 0.9999)
+    return np.array(covered)
+
+
+def check_eyes(mesh, eyes, lashes, irises, front):
+    """Lids must close over the whole eye, and lashes must follow them."""
+    rest = blend(mesh)
+    rest_skin = skin_tree(mesh, rest)
+    wide = blend(mesh, Wonder=1)
+    wide_skin = skin_tree(mesh, wide)
+    for side in (-1, 1):
+        iris = irises[rest[irises, 1] * side > 0]
+        covered = hidden(rest_skin, rest, iris, front)
+        assert len(iris) and covered.mean() < 0.4, "Lids cover the iris at rest"
+        assert hidden(wide_skin, wide, iris, front).sum() <= covered.sum(), "Wonder must not narrow the eye"
+    # Blinks land on the idle smile, the greeting and a sung note.
+    for weights in ({}, {"SoftSmile": 0.32}, {"SoftSmile": 0.9}, {"SoftSmile": 0.07, "Singing": 0.78}):
+        pose = blend(mesh, Blink=1, **weights)
+        assert hidden(skin_tree(mesh, pose), pose, eyes, front).all(), f"Eye shows through closed lids {weights}"
+    for weights in (
+        {"Blink": 0.5}, {"Blink": 1}, {"SoftSmile": 0.9, "Wonder": 0.3}, {"Wonder": 1},
+        {"Blink": 1, "SoftSmile": 0.07, "Singing": 0.78},
+    ):
+        pose = blend(mesh, **weights)
+        skin = skin_tree(mesh, pose)
+        gap = np.array([skin.find_nearest(Vector(pose[i]))[3] for i in lashes])
+        # Half of each lash line is its root along the lid; the tips may overhang the eye.
+        assert np.median(gap) < 0.004 and gap.max() < 0.03, f"Lashes left the lid {weights}"
+
+
+def check_mouth(mesh, mouth, front):
+    """The inside of the mouth hangs from the lips and never shows through the skin."""
+    rest = blend(mesh)
+    # Closed lips touch, so one position can belong to the upper and the lower lip.
+    twins = {}
+    for f in mesh.polygons:
+        if mesh.materials[f.material_index].name == "Sabrina_Face":
+            for i in f.vertices:
+                twins.setdefault(tuple(rest[i]), set()).add(i)
+    rim = np.array([tuple(rest[i]) in twins for i in mouth])
+    assert rim.sum() >= 16, "Mouth interior must share the line where the lips meet"
     # Idle, greeting, transition into song and full singing.
     for smile, sing, wonder in (
         (0.25, 0, 0), (0.9, 0, 0.3), (0.15, 0.55, 0.3),
         (0.15, 0.55, 0), (0.07, 0.78, 0), (0, 1, 0),
     ):
-        pose = rest + smile * offsets["SoftSmile"] + sing * offsets["Singing"] + wonder * offsets["Wonder"]
-        skin = BVHTree.FromPolygons(pose, faces, all_triangles=True)
-        for i in lips:
-            origin = Vector(pose[i]) + front
-            hit, _, _, distance = skin.ray_cast(origin, -front)
-            assert hit and 1 < distance < 1.005, f"Lip line clipped or detached at vertex {i}"
+        pose = blend(mesh, SoftSmile=smile, Singing=sing, Wonder=wonder)
+        for i in mouth[rim]:
+            lip = pose[sorted(twins[tuple(rest[i])])]
+            assert np.abs(lip - pose[i]).max(1).min() < 1e-5, f"Mouth detached at vertex {i}"
+        skin = skin_tree(mesh, pose)
+        for i in mouth[~rim]:
+            # Skin close behind a vertex and facing the viewer means the vertex has come out in front.
+            hit, normal, _, distance = skin.ray_cast(Vector(pose[i]), -front, 0.1)
+            assert hit is None or normal.dot(front) < 0 or distance < 0.001, f"Mouth interior shows at vertex {i}"
 
 
 def check_smile(mesh, up, front):
@@ -110,13 +192,25 @@ def check_smile(mesh, up, front):
 def check_expressions(body):
     """Measure the lid and mouth shapes in the head's tilted rest frame."""
     mesh = body.data
-    features = sorted({
-        i for f in mesh.polygons if mesh.materials[f.material_index].name == "Sabrina_Features"
-        for i in f.vertices
-    })
+    details = [f for f in mesh.polygons if mesh.materials[f.material_index].name == "Sabrina_Features"]
+    features = sorted({i for f in details for i in f.vertices})
     assert features, "Missing eye and lip details"
+    colors = mesh.color_attributes["Color"].data
+    blue = {mesh.loops[loop].vertex_index for f in details for loop in f.loop_indices
+            if colors[loop].color[2] > 0.2 and colors[loop].color[2] > 3 * colors[loop].color[0]}
     tilt = math.radians(35)
     up = np.array([math.cos(tilt), 0, math.sin(tilt)])
+    front = Vector((math.sin(tilt), 0, -math.cos(tilt)))
+    # Ear shells share the feature material and sit behind the eyeballs.
+    ears = {i for i in features if mesh.vertices[i].co.dot(front) < 0.175}
+    ear_points = np.array([mesh.vertices[i].co[:] for i in ears])
+    assert len(ears) and (ear_points @ up).max() > 1.71, "Missing ear tips"
+    left = ear_points[ear_points[:, 1] < 0] * [1, -1, 1]
+    right = ear_points[ear_points[:, 1] > 0]
+    assert len(left) == len(right) and np.allclose(
+        np.sort(left, axis=0), np.sort(right, axis=0), atol=1e-5
+    ), "Asymmetric ears"
+    features = [i for i in features if i not in ears]
     height = {}
     for key in mesh.shape_keys.key_blocks:
         points = np.array([key.data[i].co[:] for i in features])
@@ -130,17 +224,22 @@ def check_expressions(body):
         for name, heights in height.items():
             error = np.abs(np.sort(heights[left]) - np.sort(heights[right]))
             assert error.max() < 0.002, f"{name} has uneven eye or lip heights"
+    # Lashes ride the upper lids; the eyeballs behind them stay still.
+    lash = (rest > 1.6) & (np.abs(height["Blink"] - rest) > 1e-6)
     for side in (-1, 1):
-        eye = (rest > 1.6) & (across * side > 0)
-        assert np.ptp(height["Blink"][eye]) < 0.4 * np.ptp(rest[eye]), "Incomplete blink"
-        assert np.ptp(height["Wonder"][eye]) > np.ptp(rest[eye]), "Upper lid should rise"
+        lashes = lash & (across * side > 0)
+        assert lashes.any() and (rest > 1.6)[~lash].any(), "Missing lashes or eyeballs"
+        assert (height["Blink"] - rest)[lashes].mean() < -0.02, "Incomplete blink"
+        assert (height["Wonder"] - rest)[lashes].mean() > 0.002, "Upper lid should rise"
         corner = (rest < 1.6) & (across * side > 0.035)
         assert (height["SoftSmile"] - rest)[corner].mean() > 0.008, "Mouth corner must lift"
     lips = (rest < 1.6) & (abs(across) < 0.01)
-    assert np.ptp(height["Singing"][lips]) > 0.02, "Singing must part the lips"
-    front = Vector((math.sin(tilt), 0, -math.cos(tilt)))
+    assert np.ptp(height["Singing"][lips]) > np.ptp(rest[lips]) + 0.02, "Singing must part the lips"
     check_smile(mesh, up, np.array(front))
-    check_lip_clearance(mesh, np.array(features)[rest < 1.6], front)
+    features = np.array(features)
+    check_eyes(mesh, features[(rest > 1.6) & ~lash], features[lash],
+               np.array(sorted(blue & set(features[rest > 1.6].tolist()))), front)
+    check_mouth(mesh, features[rest < 1.6], front)
 
 
 def elbow_sections(rig, body):
@@ -231,6 +330,7 @@ def main():
     check_expressions(body)
     check_hair_roots(rig, body, bpy.data.objects["Sabrina_Groom"])
     check_jaw_seam(body)
+    check_head_surface(body.data)
     sections = elbow_sections(rig, body)
     geometry = []
     for obj in meshes:
