@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A root-pinned braid with spring-damped flow and pose-dependent back clearance.
 use crate::{
-    assets::{Actor, CharacterSurface},
+    assets::{Actor, CharacterSurface, CorrectBone},
     presentation::Presentation,
     settings::Preferences,
 };
@@ -47,6 +47,8 @@ struct Torso {
     scalp: Vec3,
     waist: Vec3,
     chest_to_root: Quat,
+    tail_origin: Vec3,
+    tail_normal: Vec3,
 }
 
 impl Torso {
@@ -56,7 +58,20 @@ impl Torso {
             scalp: neck.transform_point(head.translation),
             waist: chest.rotation.inverse() * -chest.translation,
             chest_to_root: spine.rotation * chest.rotation,
+            tail_origin: Vec3::ZERO,
+            tail_normal: Vec3::X,
         }
+    }
+
+    fn with_tail(mut self, tail: Transform, next: Transform) -> Self {
+        // Tail_1 is offset from the middle of the tail and its local Y
+        // axis is oblique. The two actual pivots give the posed centerline.
+        self.tail_origin = tail.translation;
+        let axis = tail.rotation * next.translation;
+        if axis.x > 0.0 {
+            self.tail_normal = Vec3::Z.cross(axis).normalize_or(Vec3::X);
+        }
+        self
     }
 
     /// The shoulder blades lift above the waist, and the neck narrows
@@ -67,7 +82,13 @@ impl Torso {
         let shoulder =
             0.145 + 0.075 * smoothstep(-0.02, 0.23, y) - 0.11 * smoothstep(0.65, 0.92, y);
         let waist = self.chest_to_root * (point - self.waist);
-        (waist.x - 0.26).lerp(point.x - shoulder, smoothstep(-0.29, 0.15, y)) - radius
+        // The upper tail reaches 0.258 behind the origin at rest. The hip
+        // fins are on the same joint, well inside this depth envelope.
+        // Preserve the waist plane when the tail swings away from the back.
+        let tail = self.tail_normal.dot(waist - self.tail_origin) + self.tail_origin.x;
+        let back = waist.x.min(tail);
+        let blend = smoothstep(-0.29, 0.15, y).min(smoothstep(0.15, 0.55, waist.y));
+        (back - 0.26).lerp(point.x - shoulder, blend) - radius
     }
 
     fn keep_clear(&self, start: Vec3, rotation: Quat, length: f32, radius: f32) -> Quat {
@@ -75,7 +96,15 @@ impl Torso {
         // or twisting the weave. The soft contact zone keeps the ends from
         // snapping as the swimmer rolls in and out of a turn.
         let direction = rotation * Vec3::Y;
-        let distance = self.clearance(start + direction * length, radius);
+        // A longer link can straddle the change in slope at the waist even
+        // when both joints clear. A midpoint moves half as far as the tip.
+        let clearance = |dir: Vec3| {
+            let step = dir * length;
+            let end = self.clearance(start + step, radius);
+            let middle = self.clearance(start + step * 0.5, radius);
+            end.min(2.0 * middle)
+        };
+        let distance = clearance(direction);
         let zone = 0.018;
         if distance >= zone {
             return rotation;
@@ -87,7 +116,7 @@ impl Torso {
         };
         let along = (direction - Vec3::X * direction.x).normalize_or(Vec3::NEG_Y);
         let swing = |x: f32| Vec3::X * x + along * (1.0 - x * x).sqrt();
-        let gap = |x| self.clearance(start + swing(x) * length, radius);
+        let gap = |x| clearance(swing(x));
         let mut x = (direction.x + push / length).min(1.0);
         // A rotated waist or sloping shoulder can still intersect the tip
         // after the initial push. Find the first clear swing toward +X.
@@ -112,9 +141,14 @@ fn smoothstep(a: f32, b: f32, value: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Fraction of the way from the nape to the tie.
+/// Fraction of the way from the nape to the loose tips.
 fn fraction(index: usize) -> f32 {
     index as f32 / (HAIR_SEGMENTS - 1) as f32
+}
+
+fn braid_radius(t: f32) -> f32 {
+    // The weave narrows toward the tie, then the separate ends fan out.
+    0.12 - 0.034 * smoothstep(0.0, 0.7, t) + 0.028 * smoothstep(0.7, 0.9, t)
 }
 
 #[derive(Default, Clone)]
@@ -145,6 +179,7 @@ struct MotionSample {
     time: f32,
     velocity: Vec2,
     heading: Vec2,
+    roll: f32,
     head: Quat,
 }
 
@@ -176,12 +211,13 @@ impl HairMotion {
                 angle_delta(now.heading.x, last.heading.x),
                 angle_delta(now.heading.y, last.heading.y),
             ) / dt;
+            let roll = angle_delta(now.roll, last.roll) / dt;
             // Relative neck rotations catch gaze changes even when Sabrina
             // isn't swimming. Use the short arc across the yaw wrap.
             let nod = (now.head * last.head.inverse()).to_scaled_axis() / dt;
             let desired = Vec2::new(
                 0.068 * turn.x - 0.009 * acceleration.y - 0.079 * nod.z,
-                -0.055 * turn.y - 0.085 * nod.y + 0.004 * acceleration.x,
+                -0.055 * turn.y - 0.085 * nod.y + 0.004 * acceleration.x + 0.031 * roll,
             )
             .clamp_length_max(0.44);
             self.impulse = self.impulse.lerp(desired, 1.0 - (-dt * 5.0).exp());
@@ -212,16 +248,22 @@ impl Water {
         (sway * amplitude + curl + inertia).clamp_length_max(0.6) * self.motion_scale
     }
 
+    fn target(&self, t: f32) -> Vec2 {
+        // Let the length coast after a stroke and settle back gradually.
+        // Keep drag inside the spring, even for an abrupt change of pose.
+        let drag = (0.12 * (1.0 - self.idle) + 0.31 * self.effort) * smoothstep(0.0, 0.5, t);
+        self.current(t) + Vec2::X * drag
+    }
+
     fn orientation(&self, bone: &HairBone, bind: Quat, head: Quat) -> Quat {
         let t = fraction(bone.segment);
         // Share the change of direction over the first three joints. The
         // nape follows the head, while the length settles behind the body.
         let follow = 0.34 * (1.0 - smoothstep(0.0, 0.34, t));
         let base = Quat::IDENTITY.slerp(head, follow) * bind;
-        let drag = (0.12 * (1.0 - self.idle) + 0.31 * self.effort) * smoothstep(0.0, 0.5, t);
         // Raise the free end as the tail sweeps up, including on held poses.
         let lift = self.tail_lift * (0.04 + 1.14 * smoothstep(0.04, 0.85, t));
-        Quat::from_rotation_z(drag + lift + bone.spring.angle.x)
+        Quat::from_rotation_z(lift + bone.spring.angle.x)
             * Quat::from_rotation_x(bone.spring.angle.y)
             * base
     }
@@ -329,7 +371,10 @@ fn flow(
     preferences: Res<Preferences>,
     ui: Res<crate::app::SessionUi>,
     mut motion: ResMut<HairMotion>,
-    joints: Query<(&Name, &Transform), (With<HairGuide>, Without<HairBone>)>,
+    joints: Query<
+        (&Name, &Transform),
+        (Or<(With<HairGuide>, With<CorrectBone>)>, Without<HairBone>),
+    >,
     mut bones: Query<(Entity, &mut Transform, &mut HairBone)>,
     mut reading: Local<Option<ReadingHair>>,
 ) {
@@ -365,16 +410,20 @@ fn flow(
     let mut chest = Transform::IDENTITY;
     let mut neck = Transform::IDENTITY;
     let mut head = Transform::IDENTITY;
+    let mut tail = Transform::IDENTITY;
+    let mut next = Transform::IDENTITY;
     for (name, transform) in &joints {
         match name.as_str() {
             "Spine" => spine = *transform,
             "Chest" => chest = *transform,
             "Neck" => neck = *transform,
             "Head" => head = *transform,
+            "Tail_1" => tail = *transform,
+            "Tail_2" => next = *transform,
             _ => {}
         }
     }
-    let body = Torso::new(spine, chest, neck, head);
+    let body = Torso::new(spine, chest, neck, head).with_tail(tail, next);
     let time = rendered.0.session.time;
     let sabrina = &rendered.0.sabrina;
     if motion.previous.is_some_and(|last| last.time == time) && ui.scene_paused() {
@@ -382,13 +431,15 @@ fn flow(
     }
     let velocity = Vec2::new(sabrina.motion.velocity.x, sabrina.motion.velocity.y);
     let heading = Vec2::new(
-        sabrina.swimming.pitch + sabrina.maneuver.flip(),
-        sabrina.swimming.yaw,
+        reef_sim::visual_pitch(sabrina),
+        reef_sim::sabrina_visual_yaw(sabrina),
     );
+    let first_pose = motion.previous.is_none();
     let dt = motion.sample(MotionSample {
         time,
         velocity,
         heading,
+        roll: sabrina.maneuver.roll(),
         head: body.head,
     });
     let effort = (velocity.length() / 7.2).clamp(0.0, 1.0);
@@ -411,11 +462,16 @@ fn flow(
     let mut chain = [None; HAIR_SEGMENTS];
     for (entity, transform, mut bone) in &mut bones {
         chain[bone.segment] = Some((entity, transform.translation));
-        if !(0.0..=0.5).contains(&dt) {
-            bone.spring = Spring::default();
+        let t = fraction(bone.segment);
+        if first_pose || !(0.0..=0.5).contains(&dt) {
+            // Seeking to another scene must not expose a frame of bind pose
+            // or carry over the previous swimmer's velocity.
+            bone.spring = Spring {
+                angle: water.target(t),
+                velocity: Vec2::ZERO,
+            };
         } else if dt > 0.0 {
-            let t = fraction(bone.segment);
-            bone.spring.advance(water.current(t), dt, 12.0 - 6.5 * t);
+            bone.spring.advance(water.target(t), dt, 12.0 - 6.5 * t);
         }
     }
     let mut bind = Quat::IDENTITY;
@@ -436,7 +492,7 @@ fn flow(
             .map_or(offset, |(_, v)| v)
             .length();
         let wanted = water.orientation(&bone, bind, body.head);
-        let radius = 0.095 - 0.045 * fraction(i);
+        let radius = braid_radius(fraction(i));
         let rotation = body.keep_clear(pivot, wanted, length.max(0.001), radius);
         transform.rotation = parent.inverse() * rotation;
         parent = rotation;
@@ -612,6 +668,13 @@ mod tests {
                 ..default()
             })
             .add_systems(Update, flow);
+        for (name, height) in [("Chest", 0.54), ("Neck", 0.54), ("Head", 0.298)] {
+            app.world_mut().spawn((
+                Name::new(name),
+                Transform::from_xyz(0.0, height, 0.0),
+                HairGuide,
+            ));
+        }
         let bone = app
             .world_mut()
             .spawn((
@@ -719,8 +782,10 @@ mod tests {
         };
         let bind = Quat::from_rotation_z(std::f32::consts::PI);
         let delta = |water: &Water, name| {
-            let bone = HairBone::new(name, bind).unwrap();
+            let mut bone = HairBone::new(name, bind).unwrap();
             let before = still.orientation(&bone, bind, Quat::IDENTITY);
+            let t = fraction(bone.segment);
+            bone.spring.angle = water.target(t) - water.current(t);
             let after = water.orientation(&bone, bind, Quat::IDENTITY);
             (after * before.inverse()).to_scaled_axis().z
         };
@@ -728,6 +793,51 @@ mod tests {
         assert!(delta(&curled, "Hair_0_10") > 0.9);
         assert_eq!(delta(&swim, "Hair_0_1"), 0.0);
         assert!(delta(&swim, "Hair_0_7") > 0.4);
+    }
+
+    #[test]
+    fn braking_settles_gradually_instead_of_dropping_the_tip_in_one_frame() {
+        let swim = Water {
+            idle: 0.0,
+            effort: 1.0,
+            motion_scale: 0.0,
+            ..water()
+        };
+        let rest = Water {
+            motion_scale: 0.0,
+            ..water()
+        };
+        let mut tip = Spring {
+            angle: swim.target(1.0),
+            velocity: Vec2::ZERO,
+        };
+        tip.advance(rest.target(1.0), 1.0 / 60.0, 5.5);
+        assert!(tip.angle.x > 0.4 && tip.angle.x < 0.43);
+        for _ in 0..120 {
+            tip.advance(rest.target(1.0), 1.0 / 60.0, 5.5);
+        }
+        assert!(tip.angle.length() < 0.001);
+    }
+
+    #[test]
+    fn loose_ends_clear_the_posed_tail_and_hip_fins_during_a_turn() {
+        let chest = Transform::from_xyz(0.0, 0.54, 0.0);
+        let torso = Torso::new(Transform::IDENTITY, chest, chest, Transform::IDENTITY);
+        let start = Vec3::new(0.415, -0.54, 0.0);
+        let length = 0.187;
+        let radius = braid_radius(1.0);
+        let tip = start - Vec3::Y * length;
+        assert!(torso.clearance(tip, radius) > 0.0);
+        let tail = Transform::from_xyz(-0.24, 0.0, 0.0).with_rotation(Quat::from_rotation_z(0.25));
+        let posed = torso.with_tail(tail, Transform::from_xyz(0.0, -0.538, 0.0));
+        assert!(posed.clearance(start, radius) > 0.0);
+        assert!(posed.clearance(tip, radius) < -0.02);
+        let bind = Quat::from_rotation_z(std::f32::consts::PI);
+        let rotation = posed.keep_clear(start, bind, length, radius);
+        for i in 0..=10 {
+            let p = start + rotation * Vec3::Y * (length * i as f32 / 10.0);
+            assert!(posed.clearance(p, radius) >= -1e-5);
+        }
     }
 
     #[test]
@@ -780,6 +890,7 @@ mod tests {
             time: 0.0,
             velocity: Vec2::ZERO,
             heading: Vec2::ZERO,
+            roll: 0.0,
             head: Quat::IDENTITY,
         };
         assert_eq!(motion.sample(still), 0.);

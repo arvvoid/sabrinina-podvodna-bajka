@@ -4,7 +4,7 @@ Maintained Blender sources live in `art/`. They use packed textures and export t
 
 | Asset | Triangles | Bones | Clips |
 |---|---:|---:|---|
-| Sabrina | 69,354 | 75 | Idle, Swim, Turn_Left, Turn_Right, Sing, Wave, Hurt, Throw, Dive, Greeting |
+| Sabrina | 75,574 | 75 | Idle, Swim, Turn_Left, Turn_Right, Sing, Wave, Hurt, Throw, Dive, Greeting |
 | Each of 13 fish | 7,800 | 6 | Idle, Swim |
 | Jellyfish | 9,520 | 28 | Pulse, Nibble, Drift |
 | Reef | 150,000 | — | — |
@@ -32,13 +32,15 @@ The maintained model uses 27 packed images, a mermaid-specific rig and a 12% lon
 
 ### Braid
 
-`Sabrina_Groom` carries a fitted cap, parted fringe, midnight headband, side curls, fine hair cards and a tapered three-strand braid. Its 13,720 triangles include 1,100 for cards. To regenerate this mesh, its materials, weights and ten joints after fitting the head, run the following command. It overwrites manual edits to the groom.
+`Sabrina_Groom` carries a fitted cap, parted fringe, midnight headband, side curls, fine hair cards and a tapered three-strand braid. Its 18,392 triangles include 1,244 for cards. To regenerate this mesh, its materials, weights and ten joints after fitting the head, run the following command. It overwrites manual edits to the groom.
 
 ```sh
 blender --background art/characters/sabrina.blend --python-exit-code 1 --python tools/blender/build_sabrina_braid.py
 ```
 
-The guides in `gathered` and `framing` use thousandths of a model unit in the head frame. Their fourth coordinate is the lock radius. Adjust the centre line in `axis` and the weave and accessories in `plait`. The dark headband fits over the crown before the braid is added.
+The guides in `gathered`, `low_sweep` and `framing` use thousandths of a model unit in the head frame. Their fourth coordinate is the lock radius. The lower sweeps pass behind the loose curls, around the ears and into the nape. The cap, headband and curls use the portrait pivot and scale saved by the head builder.
+
+The braid has its own centre line in `axis`. Its vertical span from the root to the last guide is 1.865 model units. Use `BRAID_LENGTH` to change this span and `BRAID_VOLUME` to vary the radius of the weave, tie and loose ends together. Keep the taper near the tie. Check the collision envelope in `braid_radius` in `hair.rs` after changing the width.
 
 Keep U along the strands for anisotropic highlights. The opaque `Sabrina_Hair` uses a 2048px colour atlas and 1024px tangent-space normal map. The two-sided `Sabrina_Wisps` uses a 512px RGBA map with a 0.42 cutout in the GLB. In Bevy only those fine strands blend at 62% opacity to reduce aliasing as they shrink to subpixel widths.
 
@@ -58,7 +60,9 @@ Keep `sabrina_portrait.npz` beside `sabrina.blend` when rebuilding. This authori
 
 The game reads the baked mesh and complexion texture from the GLB. The portrait file and the original study are unnecessary at runtime.
 
-Compare the face straight on in the Head bone’s rest frame. The levelled study has a half-width of about 0.178 at the cheekbone (height 1.600), 0.139 beside the mouth (1.500) and 0.088 at the jaw (1.450). Measure the skin alone, excluding the ears and hair. `facial_planes` fits this outline and the depth of the lips and chin. It transforms the skin, eyes and mouth interior together for every expression. Keep the 52 neck attachment points fixed.
+Compare the face straight on in the Head bone’s rest frame. The levelled study has a half-width of about 0.178 at the cheekbone (height 1.600), 0.139 beside the mouth (1.500) and 0.088 at the jaw (1.450). Measure the skin alone, excluding the ears and hair. `facial_planes` fits this outline and the depth of the lips and chin. It transforms the skin, eyes and mouth interior together for every expression.
+
+The final fit expands the portrait by 4% about the upper neck and fades to zero at the 52 attachment points. The resulting skin spans 0.469 at its widest point. Crown to chin measures about 0.614 bare and 0.699 with hair. The upper neck was widened separately in the maintained source. Keep its boundary fixed on subsequent builds. `fair_skin` smooths the cheek, nose and jaw along quad edges, preserving the lid and lip rims. It applies the same displacement to all shape keys. After a change to the fit, rebuild the head first and then the groom.
 
 Select `Sabrina_Surface` in Blender and open Object Data Properties → Shape Keys. The 14 `Sculpt / ` sliders range from −1 to 1. They adjust the jaw, chin, cheeks, nose, lids, lips, mouth corners, brow height and ear tips. Save these settings in the source file. The exporter applies unmuted offsets to a temporary copy of the basis and the four expressions. Only the four expressions remain animatable in the game.
 
@@ -118,7 +122,7 @@ The head and neck meet at a loop under the chin and round the nape. Vertices on 
 
 The face, torso and arms (`Sabrina_Face` and `Sabrina_Part_3` through `Sabrina_Part_5`) use the painted base color with a constant roughness near 0.8. The original metallic and roughness maps produce bright patches on the neck and shoulders. The shells on `Sabrina_Part_6` retain a weaker normal map for the ridges.
 
-The alpha channel of the active `Color` attribute controls warm fill light on opaque skin in `assets/shaders/tail.wesl`. It is one across the face and fades to zero under the hair. The eyeballs take 0.44, the mouth interior and teeth take 0.10, and the lashes take none. Match the neck across the loop under the chin. RGB holds the iris, lip and trim colors. Export with the active color layer so glTF retains alpha even on opaque surfaces.
+The alpha channel of the active `Color` attribute controls reflected light on opaque skin in `assets/shaders/tail.wesl`. It is one across the face and fades to zero under the hair. The fill warms toward grazing angles. Within `Sabrina_Features`, reserve alpha 0.44 for the eyeballs. The shader uses it to give them a smoother, more reflective surface and neutral fill in the same draw call. The mouth interior and teeth take 0.10, and the lashes take zero. Match the neck across the loop under the chin. RGB holds the iris, lip and trim colors. Export with the active color layer so glTF retains alpha even on opaque surfaces.
 
 Use `assets/ui/loading.jpg` for the costume. Select `Sabrina_Trim` on `Sabrina_Surface` to edit the beaded shoulder straps, paired pearl strands at the sides, the two lower loops of 26 pearls each, gold chain and ivory crescent. Their colors use the `Color` corner attribute. Fit each shoulder strand to the high point of its shell and follow the skin up to the shoulder. Blend bone weights from the adjacent surface, then check the fit in profile during `Dive` and `Greeting`.
 
@@ -167,7 +171,7 @@ Character export writes `sabrina.contacts.json` and regenerates `generated_conta
 python3 tools/export_rust_contacts.py --check
 ```
 
-Keep the rest axes from Root through Head aligned. In `hair.rs`, `HairMotion::sample` tracks turns, changes in velocity and head rotation. `Water::current` supplies the traveling wave and `Water::orientation` spreads drag, tail lift and the head rotation along the braid. The ten damped springs settle along the rest curve when the swimmer stops. `Torso::keep_clear` adjusts each link against the shoulder and waist profiles while preserving length. Only the game runs these springs.
+Keep the rest axes from Root through Head aligned. In `hair.rs`, `HairMotion::sample` tracks turns, rolls, changes in velocity and head rotation. `Water::target` combines the traveling current with drag so the ten springs settle gradually after a stroke. `Water::orientation` adds head rotation and tail lift. `Torso::keep_clear` tests the midpoint and end of each link against the shoulder, waist and moving upper tail while preserving length. Only the game runs these springs. Check the loose ends in `--capture-pose-stroke` and `--capture-pose-idle` after checking the rest pose in Blender.
 
 Check the transition from swimming to a stop in `--capture-demo`. For a close view of the curls and a full crystal orbit, set `SABRINA_CAPTURE_FRAMES` to an empty directory and run `./tools/run.sh --capture-pose-idle`. Use `--capture-pose-stroke` for sustained swimming. Held poses do not advance the springs.
 

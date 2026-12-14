@@ -18,6 +18,9 @@ TAU = 2 * math.pi
 TILT = math.radians(35)
 FRAME = np.array([[0, 1, 0], [math.cos(TILT), 0, math.sin(TILT)], [math.sin(TILT), 0, -math.cos(TILT)]])
 LINKS = 10
+BRAID_ROOT = 1.555
+BRAID_LENGTH = 1.865
+BRAID_VOLUME = 1.20
 NAMES = ["Head"] + [f"Hair_0_{i + 1}" for i in range(LINKS)]
 
 
@@ -31,7 +34,8 @@ def smooth(a, b, x):
 
 
 def axis(t):
-    return np.array([0.035 + 0.110 * t, 1.555 - 1.566 * t, -0.244 - 0.160 * t - 0.087 * np.sin(math.pi * t)])
+    return np.array([0.035 + 0.134 * t, BRAID_ROOT - BRAID_LENGTH * t,
+                     -0.258 - 0.204 * t - 0.079 * np.sin(math.pi * t)])
 
 
 def spine(rig):
@@ -93,11 +97,14 @@ def textures():
     wave = v + 0.0024 * np.sin(7 * u + 18 * v) + 0.0007 * np.cos(14 * u + 56 * v)
     comb = np.zeros_like(u)
     for n, weight in [(33, 0.061), (131, 0.057), (483, 0.058), (1403, 0.088)]:
-        noise = rng.normal(0, weight, n)
+        noise = rng.normal(0, weight * 0.92, n)
         comb += np.interp(wave + 0.00045 * np.sin(12 * u + n * v), np.linspace(0, 1, n), noise)
     comb += 0.037 * np.sin(14 * u + 66 * v + np.sin(v * 140)) + 0.024 * np.cos(u * 30 + 1103 * v)
-    tint = np.array([0.842, 0.645, 0.453], dtype=np.float32)
+    tint = np.array([0.852, 0.636, 0.448], dtype=np.float32)
     color = tint + comb[..., None] * np.array([0.86, 1.05, 1.24], dtype=np.float32)
+    # Darker honey at the roots and soft, pale tips. Preserve the
+    # directional fibre pattern across the entire length of each lock.
+    color *= (0.87 + 0.13 * smooth(0.0, 0.22, u) + 0.035 * smooth(0.60, 0.97, u))[..., None]
     # Reserve swatches at the top of the atlas for the midnight headband, gold, pearl and sea glass.
     color[v > 0.919] = [0.038, 0.082, 0.137]
     color[v > 0.94] = [0.96, 0.665, 0.278]
@@ -222,7 +229,7 @@ class Hair:
                 color = np.full(2, brightness[i])
             else:
                 edge = np.sin(angles)
-                swell = 1.0 if band else 1 + 0.047 * np.sin(3 * angles + 5 * u[i])
+                swell = 1.0 if band else 1 + 0.035 * np.sin(3 * angles + 5 * u[i])
                 offset = (
                     np.outer(np.cos(angles), across) + np.outer(edge, normal) * depth
                 ) * np.asarray(swell).reshape(-1, 1) * r
@@ -271,7 +278,7 @@ class Hair:
         groups = [obj.vertex_groups.new(name=n) for n in NAMES]
         # Share the root with Head over a broad band. Fibres at the same
         # height in all three plaits receive the same pair of joint weights.
-        position = (1.555 - xyz[:, 1]) / 1.566 * LINKS
+        position = (BRAID_ROOT - xyz[:, 1]) / BRAID_LENGTH * LINKS
         weights = np.clip(1 - np.abs(position[:, None] - np.arange(LINKS + 1)), 0, 1)
         weights[:, 0] = np.maximum(weights[:, 0], (position <= 0) | ~np.array(self.free))
         weights[~np.array(self.free), 1:] = 0
@@ -297,7 +304,7 @@ def crown(hair):
         x = 0.255 * r * np.sin(theta) * np.sin(a)
         y = 1.745 + 0.304 * r * np.cos(theta)
         z = 0.062 + 0.340 * r * np.sin(theta) * np.cos(a)
-        ring = hair.ring(np.stack((x, y, z), axis=1), np.full(n, 0.66 - 0.29 * t**4), False)
+        ring = hair.ring(np.stack((x, y, z), axis=1), np.full(n, 0.59 - 0.19 * t**4), False)
         if i:
             hair.join(previous, ring, steps[i - 1] * 0.96, t * 0.96, np.linspace(0.012, 0.91, n + 1))
         previous = ring
@@ -327,19 +334,19 @@ def gathered(hair):
             q = np.array(path, float)
             q[:, 0] += 35 * side * smooth(1730, 1530, q[:, 1])
             q[:, 1] += side * 4 * np.sin(q[:, 0] * 0.026)
-            q[0, 0] -= 10 + side * (5 + 6 * math.sin(1.7 * j))
+            q[0, 0] -= 15 + side * (9 + 12 * math.sin(1.7 * j))
             # Sweep one side over the off-centre part and blend at the roots.
             q[:2, 1] += side * 4
             q[:2, 3] *= 1 + 0.21 * side
             q[1:, 1] -= 6 * smooth(0, 115, q[1:, 0]) * smooth(1, 2, j)
             if j == 6:
-                q[1:5, 0] -= 33
+                q[1:5, 0] -= 14
                 q[1:5, 2] -= 13
-                q[:, 3] *= 0.84
-            q[0, :3] -= unit(q[0, :3] - [0, 1745, 65]) * 15
+                q[:, 3] *= 0.95
+            q[0, :3] -= unit(q[0, :3] - [0, 1745, 65]) * 12
             q[0, 3] *= 0.55
-            tone = (0.87 + 0.15 * math.sin(1.43 * j)) * (0.55 + 0.45 * smooth(0, 0.23, np.linspace(0, 1, 15)))
-            hair.lock(q, side, 15, 7, depth=0.58, shade=tone, outside="scalp")
+            tone = (0.87 + 0.15 * math.sin(1.43 * j)) * (0.70 + 0.30 * smooth(0, 0.23, np.linspace(0, 1, 17)))
+            hair.lock(q, side, 17, 8, depth=0.58, shade=tone, outside="scalp")
         # Narrow raised ridges interrupt the large sweeps of the crown.
         for j in (3, 5):
             q = np.array(paths[j], float)
@@ -351,9 +358,49 @@ def gathered(hair):
             hair.lock(q, side, 14, 5, depth=0.55, shade=1.04, outside="scalp")
 
 
+def low_sweep(hair):
+    """Sweep the side hair around the ear and into the nape, behind the free curls."""
+    for side in (-1, 1):
+        guide = np.array([
+            (192, 1831, 200, 21), (251, 1774, 161, 41), (267, 1716, 70, 39),
+            (253, 1676, -6, 43), (242, 1621, -64, 54), (210, 1563, -120, 55),
+            (169, 1532, -176, 52), (98, 1524, -221, 47), (33, 1550, -238, 24),
+        ], float)
+        guide[:, 0] += 35 * side * smooth(0, -221, guide[:, 2])
+        guide[:, 1] += side * 8 * np.sin(np.linspace(0, math.pi, len(guide)))
+        hair.lock(guide, side, 24, 8, depth=0.73, shade=0.85, outside="scalp")
+        edge = guide.copy()
+        edge[:, 0] += [0, 9, 20, 13, 20, 18, 12, 0, 0]
+        edge[:, 1] -= [0, 0, 1, 12, 27, 35, 29, 21, 4]
+        edge[:, 2] += [0, 17, 16, 6, 8, 9, 0, 0, 0]
+        edge[:, 3] *= 0.48
+        hair.lock(edge, side, 19, 6, depth=0.75, shade=0.99, outside="scalp")
+        # A separate, finer curl rolls just below the earlobe and tucks
+        # back under the weave. It should not end in a straight cut.
+        under = np.array([
+            (212, 1712, 145, 15), (233, 1658, 124, 26), (244, 1595, 76, 33),
+            (253, 1552, 20, 32), (239, 1517, -47, 29), (197, 1495, -127, 27),
+            (142, 1496, -193, 24), (83, 1510, -233, 21), (29, 1547, -235, 8),
+        ], float)
+        under[:, 0] += 35 * side * smooth(0, -221, under[:, 2])
+        under[:, 1] -= side * 9 * np.sin(np.linspace(0, math.pi, len(under)))
+        hair.lock(under, side, 25, 7, depth=0.75, shade=0.90, outside="scalp")
+        under[:, 1] -= 18
+        under[:, 3] *= 0.57
+        hair.lock(under, side, 16, 2, card=True, shade=1.07, outside="scalp")
+
+
 def framing(hair):
     """Soft parted fringe and loose tapered curls near the pointed ears."""
     for side in (-1, 1):
+        # Break up the visible centre seam of the cap in front of the band.
+        part = np.array([
+            (-16, 1913, 300, 11), (8, 1949, 315, 30), (52, 1966, 309, 37),
+            (129, 1954, 290, 40), (202, 1896, 278, 25), (245, 1826, 209, 12),
+        ], float)
+        part[:3, 0] -= side * 10
+        part[:, 1] += side * 6
+        hair.lock(part, side, 19, 7, depth=0.64, shade=0.91, outside="scalp")
         bang = np.array([(-12, 1911, 317, 15), (35, 1927, 360, 29), (71, 1897, 388, 34),
                          (101, 1846, 397, 37), (145, 1806, 382, 32), (195, 1782, 339, 28),
                          (245, 1761, 275, 26), (265, 1755, 203, 24), (267, 1749, 134, 17),
@@ -361,13 +408,13 @@ def framing(hair):
         bang[:, 1] += (side * 9) * np.sin(np.linspace(0, math.pi, len(bang)))
         bang[:4, 0] -= side * 7
         bang[:, 1] += np.array([0, 1, 3, 7, 9, 13, 9, 2, 0, 0])
-        hair.lock(bang, side, 26, 8, depth=0.68, shade=0.61 + 0.42 * smooth(0.0, 0.24, np.linspace(0, 1, 26)), outside="scalp")
+        hair.lock(bang, side, 29, 9, depth=0.68, shade=0.61 + 0.42 * smooth(0.0, 0.24, np.linspace(0, 1, 29)), outside="scalp")
         brow = bang.copy()
         brow[:, 1] -= [0, 9, 11, 15, 15, 13, 12, 10, 7, 0]
         brow[:, 0] -= [0, 8, 10, 8, 0, 0, 0, 0, 0, 0]
         brow[:, 2] += [1, 6, 9, 14, 14, 13, 8, 4, 0, 0]
-        brow[:, 3] *= 0.29
-        hair.lock(brow, side, 20, 5, depth=0.61, shade=1.09, outside="scalp")
+        brow[:, 3] *= 0.235
+        hair.lock(brow, side, 23, 6, depth=0.61, shade=1.09, outside="scalp")
         curl = np.array([(198, 1811, 220, 12), (224, 1740, 220, 24), (208, 1675, 220, 26),
                          (191, 1607, 197, 23), (194, 1531, 148, 19), (225, 1457, 100, 18),
                          (259, 1395, 102, 14), (268, 1349, 145, 10), (255, 1316, 190, 5),
@@ -376,13 +423,18 @@ def framing(hair):
         curl[:, 0] += 17 * side * t * np.sin(t * 5)
         curl[:, 1] += 32 * side * t**2
         curl[:, 2] += 43 * side * t**2
-        hair.lock(curl, side, 24, 7, depth=0.82, shade=0.95)
+        curl[:, 0] += [0, 2, 6, 13, 16, 21, 17, 9, 0, 0]
+        curl[:, 3] *= 1.10
+        hair.lock(curl, side, 27, 7, depth=0.82, shade=0.95)
         tucked = [(219, 1790, 150, 20), (238, 1706, 181, 31), (216, 1635, 178, 26), (213, 1559, 135, 23),
                   (244, 1496, 99, 20), (282, 1447, 111, 16), (294, 1406, 159, 12), (270, 1368, 202, 7),
                   (242, 1354, 217, 0.5)]
         tucked = np.array(tucked, float)
         tucked[3:, 1] += (8 - 29 * side) * np.linspace(0, 1, 6)
-        hair.lock(tucked, side, 22, 7, shade=0.82)
+        tucked[:, 0] += [0, 3, 9, 18, 22, 17, 13, 11, 6]
+        tucked[:, 3] *= 1.18
+        tucked[:, 2] -= 16 * np.sin(np.linspace(0, math.pi, len(tucked)))
+        hair.lock(tucked, side, 25, 7, shade=0.82)
         loose = [(161, 1795, 278, 12), (207, 1744, 263, 18), (221, 1681, 247, 16),
                  (201, 1618, 240, 15), (175, 1559, 222, 10), (162, 1509, 180, 7), (184, 1460, 158, 0.3)]
         hair.lock(loose, side, 17, 5, shade=1.05)
@@ -449,37 +501,38 @@ def headband(hair):
 
 def plait(hair):
     # Three phase-offset figure eights pass over and under one another.
-    t = np.linspace(0, 0.821, 77)
-    size = 1.0 - 0.41 * t - 0.14 * smooth(0.718, 0.821, t)
+    t = np.linspace(0, 0.821, 91)
+    size = BRAID_VOLUME * (1.0 - 0.375 * t - 0.168 * smooth(0.718, 0.821, t))
+    size *= 1 + 0.033 * np.sin(21 * t + 0.9)
     for i in range(3):
-        phase = TAU * (3.57 * t + 0.044 * np.sin(8 * t) + i / 3)
+        phase = TAU * (3.69 * t + 0.044 * np.sin(8 * t) + i / 3)
         curve = axis(t).T
-        curve[:, 0] += size * 0.069 * np.sin(phase) + 0.009 * np.sin(13 * t)
+        curve[:, 0] += size * 0.069 * np.sin(phase) + 0.013 * np.sin(13 * t)
         curve[:, 2] += size * 0.040 * np.sin(2 * phase)
-        radius = size * 0.052 * (1 + 0.045 * np.cos(phase * 3)) * smooth(-0.026, 0.018, t)
+        radius = size * 0.052 * (1 + 0.042 * np.cos(phase * 3 + i)) * smooth(-0.026, 0.018, t)
         hair.tube(curve, radius, 8, depth=0.88, shade=1 - 0.075 * i, free=True)
         for side in [-1, 1]:
             detail = curve.copy()
             detail[:, 2] += side * radius * 0.82
-            detail[:, 0] += 0.009 * np.cos(phase + side)
+            detail[:, 0] += 0.011 * np.cos(phase + side)
             hair.tube(detail[::2], radius[::2] * 0.31, 2, free=True, card=True, shade=1.06, outside=[0, 0, side])
     tie = axis(0.814)
     for y, rad, band in [(0, 0.059, 0.99), (-0.021, 0.057, 0.95), (0.021, 0.062, 0.95)]:
         offsets = np.linspace(-1, 1, 4)
         centers = tie + np.outer(offsets, [0.0, 0.014, 0]) + [0, y, 0]
-        hair.tube(centers, rad * (1 - 0.12 * offsets**2), 12, depth=0.93, free=True, band=band)
+        hair.tube(centers, rad * BRAID_VOLUME * (1 - 0.12 * offsets**2), 12, depth=0.93, free=True, band=band)
     for j in range(6):
         a = TAU * j / 6
         f = np.linspace(0, 1, 11)
-        tail = axis(0.815 + f * (0.182 + 0.016 * math.sin(4 * a))).T
+        tail = axis(0.816 + f * (0.182 + 0.016 * math.sin(4 * a))).T
         tail[:, 0] += (0.023 + 0.024 * np.sin(math.pi * f)) * np.sin(a + 0.8 * f) + 0.032 * f**2
-        tail[:, 2] += (0.020 + 0.017 * np.sin(math.pi * f)) * np.cos(a + 0.8 * f) + 0.035 * np.sin(f * 4)
-        locks = 0.02 + 0.011 * np.sin(math.pi * f) - 0.0195 * f**2
+        tail[:, 2] += (0.020 + 0.017 * np.sin(math.pi * f)) * np.cos(a + 0.8 * f) + 0.047 * np.sin(f * 4)
+        locks = BRAID_VOLUME * (0.02 + 0.011 * np.sin(math.pi * f) - 0.0195 * f**2)
         hair.tube(tail, locks, 6, free=True, shade=0.93 + 0.11 * math.sin(a))
     # A small pearl sits against the turquoise wrap.
     v = np.linspace(-1.50, 1.50, 7)
-    pearl = tie + np.stack((v * 0, 0.031 * np.sin(v), v * 0 - 0.056), axis=1)
-    hair.tube(pearl, 0.031 * np.cos(v), 10, depth=1, shade=1.1, band=0.97, free=True)
+    pearl = tie + np.stack((v * 0, 0.034 * np.sin(v), v * 0 - 0.066), axis=1)
+    hair.tube(pearl, 0.034 * np.cos(v), 10, depth=1, shade=1.1, band=0.97, free=True)
 
 
 def main():
@@ -493,6 +546,7 @@ def main():
     hair = Hair()
     crown(hair)
     gathered(hair)
+    low_sweep(hair)
     framing(hair)
     # Round the crown over the part.
     xyz = np.asarray(hair.vertices)
@@ -501,6 +555,10 @@ def main():
     y += crest * (0.027 * np.exp(-(x / 0.060)**2) - 0.007 * np.exp(-((abs(x) - 0.098) / 0.062)**2))
     hair.vertices = list(xyz)
     headband(hair)
+    # Adapt the cap and face-framing strands together. The ten braid
+    # pivots below the nape are defined independently of the face scale.
+    pivot = np.array(body["portrait_pivot"])
+    hair.vertices = list(pivot + (np.array(hair.vertices) - pivot) * body["portrait_scale"])
     plait(hair)
     albedo, normal, alpha = textures()
     hair.write(groom, [material("Sabrina_Hair", albedo, normal), material("Sabrina_Wisps", alpha)])

@@ -18,7 +18,8 @@ pub(crate) struct TailExtension {
     #[uniform(100)]
     pub color: Vec4,
     #[uniform(101)]
-    skin_fill: f32,
+    // Reflected-light strength and whether the primitive contains the eyes.
+    skin: Vec2,
 }
 
 impl MaterialExtension for TailExtension {
@@ -103,16 +104,24 @@ fn bind(
             warn!("Mermaid surface {} has no loaded base materials", name.0);
             continue;
         };
-        // The face and its separate eye and lip geometry share the same fill.
+        // The features mesh shares one draw call for eyes, lashes, mouth and ears.
         let skin_fill = match name.0.as_str() {
             "Sabrina_Face" | "Sabrina_Features" | "Sabrina_Part_3" => 1.0,
             "Sabrina_Part_4" | "Sabrina_Part_5" => 0.76,
             _ => 0.0,
         };
+        let skin = Vec2::new(
+            skin_fill,
+            if name.0 == "Sabrina_Features" {
+                1.0
+            } else {
+                0.0
+            },
+        );
         let normal = materials.add(ExtendedMaterial {
             base: normal.clone(),
             extension: TailExtension {
-                skin_fill,
+                skin,
                 color: if tintable {
                     tint(&preferences)
                 } else {
@@ -124,7 +133,7 @@ fn bind(
             base: hurt.clone(),
             extension: TailExtension {
                 color: Vec4::ZERO,
-                skin_fill,
+                skin,
             },
         });
         commands
@@ -308,7 +317,8 @@ mod tests {
                     | "Sabrina_Part_4"
                     | "Sabrina_Part_5"
             );
-            assert_eq!(material.extension.skin_fill > 0.0, skin);
+            assert_eq!(material.extension.skin.x > 0.0, skin);
+            assert_eq!(material.extension.skin.y > 0.0, name == "Sabrina_Features");
             assert_eq!(material.base.base_color_texture, Some(texture.clone()));
             assert_eq!(material.base.normal_map_texture, Some(texture.clone()));
             assert_eq!(

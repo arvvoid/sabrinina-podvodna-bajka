@@ -42,6 +42,8 @@ MOUTH = 1.503
 MOUTH_HALF_WIDTH = 0.065
 CENTER = np.array([0.0, 1.74, 0.03])  # Rays from here reach every part of the skin once.
 NECK_AXIS = 0.028
+PORTRAIT_SCALE = 1.04  # Around the upper neck, shared with the fitted groom.
+PORTRAIT_PIVOT = (0.0, 1.50, 0.045)
 
 
 def to_head(points):
@@ -187,15 +189,15 @@ COLUMNS = np.radians([
     45, 48, 51.2, 54.5, 58, 60, 62, 64, 66, 68, 70, 72, 74, 77, 83, 91, 101, 114, 129, 145, 162, 180,
 ])
 # Elevation of each row above the jaw; the rows below fan out from the neck.
-JAW_ROWS = 7
+JAW_ROWS = 11
 ROWS = np.radians([
     -40.2, -38.8, -37.4, -36.0, -34.6, -33.2, -32.0, -30.8, -29.5, -28.2,
     -27.25, -26.3, -25.35, -24.4, -23.45, -22.5, -21.6, -20.7,
-    -19.38, -18.07, -16.75, -15.44, -12.81, -10.18, -7.55, -4.92, -2.29, 0.34, 2.97, 5.6,
+    -19.38, -18.07, -16.75, -15.44, -14.13, -12.81, -11.50, -10.18, -7.55, -4.92, -2.29, 0.34, 2.97, 5.6,
     9, 12.5, 16, 19.5, 23, 26.5, 30, 33.5, 37, 40.5, 44, 48, 52,
 ])
-EYE_CELLS = (3, 14, 24, 36)  # Columns and rows bounding the eye opening.
-MOUTH_CELLS = (10, 6, 18)  # Last column, then first and last row of the mouth.
+EYE_CELLS = (3, 14, 30, 42)  # Columns and rows bounding the eye opening.
+MOUTH_CELLS = (10, 10, 22)  # Last column, then first and last row of the mouth.
 
 
 def directions(azimuth, elevation):
@@ -237,7 +239,7 @@ def lip_rings(t, upper):
     t = np.asarray(t, dtype=float)
     corner = smoothstep(0.72, 1.0, t)
     x = MOUTH_HALF_WIDTH * (1 - (1 - t) ** 1.15)
-    line = MOUTH - 0.0011 * np.exp(-(t / 0.25) ** 2) + 0.0036 * t ** 2.5 + 0.0007 * np.exp(-((t - 0.4) / 0.23) ** 2)
+    line = MOUTH - 0.0011 * np.exp(-(t / 0.25) ** 2) + 0.0045 * t ** 2.5 + 0.0007 * np.exp(-((t - 0.4) / 0.23) ** 2)
     if upper:
         height = 0.032 * (1 - t ** 2.5) ** 1.28 - 0.007 * np.exp(-(t / 0.20) ** 2)
         fullness = 0.011 * (1 - t ** 2) ** 1.08 + 0.001 * np.exp(-(t / 0.2) ** 2)
@@ -253,7 +255,9 @@ def lip_rings(t, upper):
         px = x + spread * corner
         # At zero rise the two rims coincide exactly, with separate
         # vertices so the jaw can part them without a crack at rest.
-        py = line + side * height * rise * (1 - 0.6 * corner)
+        # The last vertex belongs to both halves. Round the rim into the
+        # commissure so the outside folds cannot cross when the smile lifts.
+        py = line + side * height * rise * (1 - 0.45 * corner) * (1 - smoothstep(0.94, 1, t))
         # Upper and lower volumes differ, but both turn in to one depth
         # along the closed mouth. Matching only their heights leaves a slit.
         projection = fullness * bulge if rise else 0.006 * (1 - t ** 2) - 0.002
@@ -551,15 +555,16 @@ def expressions(surface):
     delta = np.zeros_like(rest)
     corner = rest[lips[5][len(lip_t) // 2]]
     pull = np.exp(-(((x - corner[0]) / 0.04) ** 2 + ((y - corner[1]) / 0.036) ** 2))
-    delta += pull[:, None] * np.array([0.0075, 0.012, -0.0045])
+    delta += pull[:, None] * np.array([0.0068, 0.013, -0.0045])
     # Keep both contact edges together as the corners rise. The jaw
     # control opens the smile independently during the greeting.
-    lift = 0.007 + 0.007 * lip_t ** 1.75
-    smile = np.stack([0.007 * lip_t, lift, -0.004 * lip_t ** 2], axis=1)
+    travel = lip_t ** 1.82
+    lift = 0.0052 + 0.0097 * (travel + (1 - travel) * smoothstep(0.78, 1.0, lip_t))
+    smile = np.stack([0.0065 * lip_t, lift, -0.004 * lip_t ** 2], axis=1)
     delta[lips[1]] = 0.5 * (delta[lips[1]] + smile)
     delta[lips[2:]] = smile
     cheek = np.exp(-(((x - 0.118) / 0.062) ** 2 + ((y - 1.588) / 0.05) ** 2)) * smoothstep(0.16, 0.26, z)
-    delta += cheek[:, None] * np.array([0.001, 0.010, 0.004])
+    delta += cheek[:, None] * np.array([0.001, 0.0105, 0.0045])
     delta[:, 1] += 0.004 * np.exp(-(((x - EYE_OPENING[0]) / 0.075) ** 2 + ((y - 1.652) / 0.022) ** 2))
     lower_edge = np.r_[rings[3][~upper_lid], rings[4][~upper_lid]]
     # Keep the corners of the eyelids together as the cheek rises.
@@ -617,7 +622,7 @@ def eyeball(side):
     right = np.cross([0, 1, 0], gaze)
     right /= np.linalg.norm(right)
     above = np.cross(gaze, right)
-    segments = 38
+    segments = 52
     around = np.arange(segments) * 2 * np.pi / segments
     height = np.sin(around)[:, None]
     iris_angle = math.asin(IRIS / EYE_RADIUS)
@@ -628,17 +633,17 @@ def eyeball(side):
 
     def iris(share, intensity):
         # Radial fibres against a dark outer ring, in the shadow of the top lid.
-        phase = around + 0.025 * share
-        fibres = 1 + 0.23 * np.sin(17 * phase) + 0.16 * np.cos(11 * phase + share)
-        light = (0.046 + 0.954 * (0.5 - 0.5 * height) ** 1.85) * fibres[:, None]
-        return intensity * light * np.array([0.071, 0.181, 0.255])
+        phase = around + 0.019 * share
+        fibres = 1 + 0.27 * np.sin(23 * phase) + 0.15 * np.cos(11 * phase + share) + 0.09 * np.sin(31 * phase + 1.7 * share)
+        light = (0.068 + 0.932 * (0.5 - 0.5 * height) ** 1.52) * fibres[:, None]
+        return intensity * light * np.array([0.065, 0.224, 0.348])
 
     def white(points):
         # Contact shadows at both corners and under the lash line.
         u = (side * points[:, 0] - EYE_OPENING[0]) / (EYE_WIDTH / 2)
         y = points[:, 1] - EYE_OPENING[1]
         lid = 0.026 * np.sqrt(np.maximum(0, 1 - u ** 2)) + 0.009 * u
-        shade = 0.059 + 0.20 * smoothstep(-0.004, 0.038, lid - y)
+        shade = 0.077 + 0.25 * smoothstep(-0.004, 0.038, lid - y)
         shade *= 1 - 0.45 * smoothstep(0.56, 1.04, np.abs(u))
         inner = smoothstep(-0.50, -1.02, u)
         return mix(shade[:, None] * [1.0, 0.92, 0.89], [0.37, 0.126, 0.103], inner * 0.80)
@@ -650,7 +655,7 @@ def eyeball(side):
     points.extend(ring(0.54 * iris_angle))
     colors.extend(pupil)
     faces += [(0, first[i], first[(i + 1) % segments]) for i in range(segments)]
-    stops = [(0.54, pupil), (0.61, iris(0, 0.44)), (0.77, iris(0.5, 1.08)),
+    stops = [(0.54, pupil), (0.59, iris(0, 0.54)), (0.70, iris(0.4, 1.12)), (0.80, iris(0.65, 1.04)),
              (0.89, iris(1, 0.90)), (0.97, rim), (1.045, rim)]
     bands = [(a * iris_angle, b * iris_angle, ca, cb) for (a, ca), (b, cb) in zip(stops, stops[1:])]
     # End the sclera inside the socket, beyond the widest lid opening.
@@ -667,7 +672,7 @@ def eyeball(side):
         faces += [(a[i], b[i], b[(i + 1) % segments], a[(i + 1) % segments]) for i in range(segments)]
 
     # Catchlights sit on the same side of both pupils, toward the light.
-    catchlights = (((0.008, 0.009), 0.0043, (0.95, 0.97, 1.0)), ((-0.004, 0.012), 0.0018, (0.42, 0.53, 0.72)))
+    catchlights = (((0.008, 0.009), 0.0047, (0.95, 0.97, 1.0)), ((-0.005, 0.012), 0.0017, (0.64, 0.79, 0.91)))
     for offset, size, tint in catchlights:
         middle = centre + EYE_RADIUS * gaze + np.array([offset[0], offset[1], 0])
         normal = (middle - centre) / np.linalg.norm(middle - centre)
@@ -1006,7 +1011,7 @@ def paint(position, lip, lip_upper, lid, lid_upper, liner, neck, neck_color):
     # Warmth gathers low on the face; the forehead and the bridge of the nose stay lighter.
     color = mix(color, SKIN * [1.0, 0.94, 0.92], 0.6 * smoothstep(1.66, 1.45, y))
     color = mix(color, SKIN * [1.02, 1.12, 1.15], 0.55 * spot(x, y, (0, 1.80), (0.09, 0.09)) * facing)
-    color = mix(color, BLUSH, 0.72 * spot(x, y, (0.115, 1.609), (0.095, 0.062)) * facing)
+    color = mix(color, BLUSH, 0.84 * spot(x, y, (0.115, 1.609), (0.095, 0.062)) * facing)
     color = mix(color, BLUSH, 0.48 * spot(x, y, (0, 1.602), (0.042, 0.032)) * smoothstep(0.35, 0.40, z))
     color = mix(color, BLUSH, 0.09 * spot(x, y, (0, 1.415), (0.05, 0.03)) * facing)
     color = mix(color, SHADE * 0.50, 0.34 * spot(x, y, (0.022, 1.583), (0.0105, 0.0046)) * smoothstep(0.346, 0.363, z))
@@ -1014,7 +1019,7 @@ def paint(position, lip, lip_upper, lid, lid_upper, liner, neck, neck_color):
     color = mix(color, SHADE, 0.45 * spot(x, y, (0.014, 1.575), (0.018, 0.006)) * facing)
     # Reflected light on the cheekbone and the tip of the nose.
     color = mix(color, [1.0, 0.81, 0.71], 0.24 * spot(x, y, (0.105, 1.629), (0.061, 0.031)) * facing)
-    color = mix(color, [1.0, 0.89, 0.81], 0.90 * spot(x, y, (0.004, 1.603), (0.010, 0.005)) * facing)
+    color = mix(color, [1.0, 0.89, 0.81], 0.68 * spot(x, y, (0.004, 1.603), (0.010, 0.005)) * facing)
     color = mix(color, SHADE * 0.86, 0.51 * spot(x, y, (0.042, 1.683), (0.021, 0.049)) * facing)
     # Fine freckles across the bridge and cheeks. Vary position and size by cell.
     u, v = position[..., 0] / 0.014, (y - 1.61) / 0.012
@@ -1023,7 +1028,7 @@ def paint(position, lip, lip_upper, lid, lid_upper, liner, neck, neck_color):
     dist = (u % 1 - 0.5 - jitter) ** 2 + (v % 1 - 0.5 - 0.30 * np.cos(seed * 1.7)) ** 2
     dots = np.exp(-dist / 0.019) * (0.5 + 0.5 * np.sin(seed * 7.31))
     belt = spot(x, y, (0.071, 1.619), (0.111, 0.024))
-    color = mix(color, [0.51, 0.216, 0.127], 0.51 * dots * belt * facing)
+    color = mix(color, [0.51, 0.216, 0.127], 0.38 * dots * belt * facing)
     # Diffuse reflected light on the cheek, interrupted by the freckles.
     cheek = spot(x, y, (0.109, 1.621), (0.028, 0.012))
     color = mix(color, [1.0, 0.811, 0.681], 0.24 * cheek * (1 - dots) * facing)
@@ -1048,7 +1053,7 @@ def paint(position, lip, lip_upper, lid, lid_upper, liner, neck, neck_color):
     # opening out of the texture. Only the contact loop defines the crease.
     upper_rose = PORTRAIT[335:345, :30, :3].mean(axis=(0, 1))
     lower_rose = PORTRAIT[363:374, :30, :3].mean(axis=(0, 1))
-    rose = mix(lower_rose, upper_rose, lip_upper) * [0.96, 0.78, 0.80]
+    rose = mix(lower_rose, upper_rose, lip_upper) * [1.0, 0.77, 0.81]
     rose = mix(rose, [1.0, 0.68, 0.59], 0.49 * (1 - lip_upper) * spot(x, y, (0.011, 1.494), (0.017, 0.0035)))
     # Fine, curved creases in the lip colour stay on the lip rings.
     grain = x / (1 + 1.7 * (y - MOUTH))
@@ -1072,7 +1077,7 @@ def paint(position, lip, lip_upper, lid, lid_upper, liner, neck, neck_color):
     color = mix(color, [0.26, 0.108, 0.067], 0.75 * lower_rim)
     color = mix(color, [0.32, 0.14, 0.10], 0.64 * np.exp(-((lid - 0.89) / 0.125) ** 2) * (1 - lid_upper))
     # Warm under-eye half tone and the narrow reflected edge of the lid.
-    color = mix(color, [0.45, 0.20, 0.15], 0.61 * spot(x, y, (0.110, 1.661), (0.061, 0.016)) * facing)
+    color = mix(color, [0.45, 0.20, 0.15], 0.50 * spot(x, y, (0.110, 1.661), (0.061, 0.016)) * facing)
     waterline = np.exp(-((lid - 1.025) / 0.07) ** 2) * (1 - lid_upper)
     color = mix(color, [0.99, 0.71, 0.60], 0.33 * waterline)
     color = mix(color, [0.44, 0.205, 0.14], 0.48 * spot(x, y, (0.051, 1.707), (0.020, 0.029)) * facing)
@@ -1317,7 +1322,52 @@ def facial_planes(points):
     depth_offset += 0.013 * occiput * smoothstep(1.84, 1.63, y)
     brow_plane = smoothstep(1.763, 1.876, y) * smoothstep(0.167, 0.323, z)
     depth_offset -= 0.011 * brow_plane
-    return np.c_[x * width, y + lift, z - 0.018 * temple * cheek + depth_offset]
+    # Round the wings of the nose into the cheek and soften the break
+    # between tip and columella. The inner nostril edge remains recessed.
+    tip = spot(x, y, (0, 1.603), (0.036, 0.023)) * smoothstep(0.344, 0.375, z)
+    lift += 0.0040 * tip
+    depth_offset -= 0.0030 * tip
+    depth_offset -= 0.0025 * spot(np.abs(x), y, (0.079, 1.494), (0.035, 0.028)) * front
+    # The face study is levelled at the eyes. Keep the internal proportions
+    # together as the head is fitted to the shoulders. The weight reaches zero
+    # along the entire neck boundary, including the higher part at the nape.
+    fitted = np.c_[x * width, y + lift, z - 0.018 * temple * cheek + depth_offset]
+    weight = np.maximum(smoothstep(1.496, 1.592, y), smoothstep(0.148, 0.243, z))
+    return fitted + (fitted - PORTRAIT_PIVOT) * ((PORTRAIT_SCALE - 1.0) * weight[:, None])
+
+
+def fair_skin(surface):
+    """Reduce local ridges after fitting the portrait, without shrinking the skull.
+
+    Average over quad edges only. Alternate a broad pass with a smaller reverse
+    pass to retain the cheek and jaw volumes. Apply a single correction field
+    to the basis, expressions and sculpt controls to preserve their offsets.
+    """
+    base = facial_planes(surface["points"])
+    quads, tags, mirror = surface["quads"], surface["tags"], surface["mirror"]
+    x, y, z = base.T
+    x = np.abs(x)
+    front = smoothstep(0.062, 0.161, z)
+    jaw = smoothstep(1.575, 1.480, y) * smoothstep(0.068, 0.148, z)
+    cheeks = smoothstep(0.054, 0.093, x) * smoothstep(1.681, 1.631, y)
+    nose = spot(x, y, (0.029, 1.600), (0.025, 0.032)) * smoothstep(0.318, 0.372, z)
+    amount = np.maximum(0.88 * jaw, front * (0.31 + 0.48 * cheeks))
+    amount = np.maximum(amount, 0.84 * nose)
+    amount *= smoothstep(1.987, 1.891, y)
+    for ids in (tags["eye_rings"][1:], tags["lip_rings"][2:], tags["grid"][:, 0]):
+        amount[ids] = amount[mirror[ids]] = 0
+    # Socket, mouth and crown charts have independent winding until the
+    # mesh is joined. Count every neighbouring position once in each direction.
+    edges = np.c_[quads.ravel(), np.roll(quads, -1, axis=1).ravel()]
+    a, b = np.unique(np.vstack((edges, edges[:, ::-1])), axis=0).T
+    degree = np.bincount(a, minlength=len(base))[:, None]
+    fitted = base.copy()
+    for step in (0.62, -0.31, 0.62, -0.31, 0.62, -0.31, 0.55):
+        total = np.zeros_like(base)
+        np.add.at(total, a, fitted[b])
+        fitted += step * amount[:, None] * (total / degree - fitted)
+    delta = fitted - base
+    return 0.5 * (delta + mirrored(delta[mirror]))
 
 
 def sculpt_controls(head, points, count, tags, mirror, ring_count, offsets, detail_offsets):
@@ -1502,6 +1552,17 @@ def build_head(body):
         head.shape_key_add(name=name).data.foreach_set("co", to_model(facial_planes(moved)).ravel())
 
     sculpt_controls(head, all_points, count, tags, surface["mirror"], len(ring), offsets, detail_offsets)
+    correction = to_model(fair_skin(surface)).astype(np.float32)
+    coords = np.empty((len(all_points), 3), dtype=np.float32)
+    for key in mesh.shape_keys.key_blocks:
+        key.data.foreach_get("co", coords.ravel())
+        coords[:count] += correction
+        key.data.foreach_set("co", coords.ravel())
+    mesh.shape_keys.key_blocks[0].data.foreach_get("co", coords.ravel())
+    mesh.vertices.foreach_set("co", coords.ravel())
+    mesh.update()
+    body["portrait_scale"] = PORTRAIT_SCALE
+    body["portrait_pivot"] = PORTRAIT_PIVOT
     paint_complexion(surface, band, uv[:count + len(ring)], hidden_face[:skin_faces], ring, seam_distance, share)
     return head
 

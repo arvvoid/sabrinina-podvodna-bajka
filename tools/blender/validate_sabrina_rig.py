@@ -223,6 +223,30 @@ def check_smile(mesh, up, front):
         )
 
 
+def check_lip_folds(mesh, up):
+    """Catch the lip rim folding back into the cheek as the corners rise."""
+    mesh.calc_loop_triangles()
+    triangles = np.array([tuple(f.vertices) for f in mesh.loop_triangles
+                          if mesh.materials[f.material_index].name == "Sabrina_Face"])
+    keys = mesh.shape_keys.key_blocks
+    rest = np.array([v.co[:] for v in keys["Basis"].data])
+    # Test the lower face on the same diagonals at every weight. The upper
+    # lids intentionally slide over the lower ones when blinking.
+    triangles = triangles[(rest @ up)[triangles].mean(axis=1) < 1.62]
+    ids, corners = np.unique(triangles, return_inverse=True)
+    smile, jaw = (np.array([keys[name].data[i].co[:] for i in ids]) - rest[ids]
+                  for name in ("SoftSmile", "Singing"))
+    for lift, opening in ((0.5, 0), (0.9, 0), (1, 0), (1, 0.04), (0.95, 0.165), (0.07, 0.78), (0, 1)):
+        pose = rest[ids] + lift * smile + opening * jaw
+        # Merge the touching edges of the closed lips, like the UV splits.
+        points, inverse = np.unique(pose.round(6), axis=0, return_inverse=True)
+        faces = inverse.ravel()[corners].reshape(-1, 3).tolist()
+        tree = BVHTree.FromPolygons(points, faces, all_triangles=True)
+        for i, j in tree.overlap(tree):
+            if i < j and set(faces[i]).isdisjoint(faces[j]):
+                raise AssertionError(f"Lower face overlap at smile {lift}, jaw {opening}, triangles {i}, {j}")
+
+
 def check_expressions(body):
     """Measure the lid and mouth shapes in the head's tilted rest frame."""
     mesh = body.data
@@ -270,6 +294,7 @@ def check_expressions(body):
     lips = (rest < 1.6) & (abs(across) < 0.01)
     assert np.ptp(height["Singing"][lips]) > np.ptp(rest[lips]) + 0.02, "Singing must part the lips"
     check_smile(mesh, up, np.array(front))
+    check_lip_folds(mesh, up)
     features = np.array(features)
     check_eyes(mesh, features[(rest > 1.6) & ~lash], features[lash],
                np.array(sorted(blue & set(features[rest > 1.6].tolist()))), front)
