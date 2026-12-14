@@ -341,7 +341,7 @@ def main():
                     for weight, index in zip(row_weights, row_indices) if weight > 0.01
                 )
                 triangles += len(values(document, binary, primitive["indices"])) // 3
-        budget = 70000 if name == "sabrina" else 12000 if name == "jellyfish" else 8000
+        budget = 78000 if name == "sabrina" else 12000 if name == "jellyfish" else 8000
         assert triangles <= budget, f"{name}: triangle budget exceeded ({triangles})"
         if name == "sabrina":
             assert required <= weighted_joints, (
@@ -367,9 +367,20 @@ def main():
         expressions = ["Blink", "SoftSmile", "Singing", "Wonder"]
         assert mesh.get("extras", {}).get("targetNames") == expressions
         assert mesh.get("weights") == [0] * len(expressions), "Neutral facial weights must be zero"
-        assert {"Sabrina_Face", "Sabrina_Features"} <= names
+        assert {"Sabrina_Face", "Sabrina_Features", "Sabrina_Trim"} <= names
         for primitive in mesh["primitives"]:
-            surface = document["materials"][primitive["material"]]["name"]
+            material = document["materials"][primitive["material"]]
+            surface = material["name"]
+            if surface in {"Sabrina_Face", "Sabrina_Part_3"}:
+                colors = values(document, binary, primitive["attributes"]["COLOR_0"])
+                assert len(colors[0]) == 4, f"{surface} needs vertex alpha for skin lighting"
+                alpha = [c[3] for c in colors]
+                assert min(alpha) < 0.01 and max(alpha) > 0.99, f"Missing hairline fade on {surface}"
+                assert material.get("alphaMode", "OPAQUE") == "OPAQUE"
+            if surface in {"Sabrina_Face", "Sabrina_Part_3", "Sabrina_Part_4", "Sabrina_Part_5"}:
+                pbr = material["pbrMetallicRoughness"]
+                assert pbr.get("metallicFactor", 1) == 0 and pbr.get("roughnessFactor", 1) >= 0.7
+                assert "metallicRoughnessTexture" not in pbr, f"Unexpected gloss map on {surface}"
             assert len(primitive["targets"]) == len(expressions)
             count = document["accessors"][primitive["attributes"]["POSITION"]]["count"]
             for index, target in enumerate(primitive["targets"]):

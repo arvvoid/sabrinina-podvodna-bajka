@@ -17,6 +17,8 @@ use bevy::{
 pub(crate) struct TailExtension {
     #[uniform(100)]
     pub color: Vec4,
+    #[uniform(101)]
+    skin_fill: f32,
 }
 
 impl MaterialExtension for TailExtension {
@@ -99,9 +101,16 @@ fn bind(
             warn!("Mermaid surface {} has no loaded base materials", name.0);
             continue;
         };
+        // The face and its separate eye and lip geometry share the same fill.
+        let skin_fill = match name.0.as_str() {
+            "Sabrina_Face" | "Sabrina_Features" | "Sabrina_Part_3" => 1.0,
+            "Sabrina_Part_4" | "Sabrina_Part_5" => 0.76,
+            _ => 0.0,
+        };
         let normal = materials.add(ExtendedMaterial {
             base: normal.clone(),
             extension: TailExtension {
+                skin_fill,
                 color: if tintable {
                     tint(&preferences)
                 } else {
@@ -111,7 +120,10 @@ fn bind(
         });
         let hurt = materials.add(ExtendedMaterial {
             base: hurt.clone(),
-            extension: TailExtension { color: Vec4::ZERO },
+            extension: TailExtension {
+                color: Vec4::ZERO,
+                skin_fill,
+            },
         });
         commands
             .entity(entity)
@@ -224,6 +236,7 @@ mod tests {
             "Sabrina_Hair",
             "Sabrina_Face",
             "Sabrina_Features",
+            "Sabrina_Trim",
             "Sabrina_Part_1",
             "Sabrina_Part_2",
             "Sabrina_Part_3",
@@ -279,6 +292,20 @@ mod tests {
                 .resource::<Assets<TailMaterial>>()
                 .get(&surface.normal)
                 .unwrap();
+            let name = &app
+                .world()
+                .get::<bevy::gltf::GltfMaterialName>(*entity)
+                .unwrap()
+                .0;
+            let skin = matches!(
+                name.as_str(),
+                "Sabrina_Face"
+                    | "Sabrina_Features"
+                    | "Sabrina_Part_3"
+                    | "Sabrina_Part_4"
+                    | "Sabrina_Part_5"
+            );
+            assert_eq!(material.extension.skin_fill > 0.0, skin);
             assert_eq!(material.base.base_color_texture, Some(texture.clone()));
             assert_eq!(material.base.normal_map_texture, Some(texture.clone()));
             assert_eq!(
@@ -377,7 +404,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(bodies.len(), 6);
+        assert_eq!(bodies.len(), 7);
         assert_eq!(
             app.world().resource::<Assets<TailMaterial>>().len(),
             2 * (bodies.len() + tails.len())

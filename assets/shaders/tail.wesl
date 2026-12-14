@@ -10,6 +10,7 @@ import bevy_pbr::render::mesh_view_bindings::globals;
 import super::mermaid_surface::satin_roughness;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> color: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<uniform> skin_fill: f32;
 
 @fragment
 fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
@@ -59,6 +60,14 @@ fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> Fragment
     }
     var output: FragmentOutput;
     output.color = apply_pbr_lighting(pbr);
+    if skin_fill > 0.0 {
+        // Broad, warm reflected light softens the terminator on skin.
+        // Vertex alpha fades the fill out at the hairline on this opaque mesh.
+        let facing = max(dot(pbr.N, pbr.V), 0.0);
+        let bounce = pbr.material.base_color.rgb * vec3<f32>(1.94, 1.38, 1.40);
+        let fill = skin_fill * input.color.a * (0.36 + 0.64 * facing);
+        output.color = vec4<f32>(output.color.rgb * (1.0 - 0.18 * fill) + bounce * fill, output.color.a);
+    }
     output.color = main_pass_post_lighting_processing(pbr, output.color);
     return output;
 }

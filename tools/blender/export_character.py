@@ -34,6 +34,8 @@ output = ROOT / "assets/models" / f"{asset}.glb"
 bpy.ops.export_scene.gltf(
     filepath=str(output),
     export_format="GLB",
+    # Preserve the skin lighting mask in COLOR_0.a on opaque materials.
+    export_vertex_color="ACTIVE" if asset == "sabrina" else "MATERIAL",
     use_selection=True,
     export_animations=True,
     export_animation_mode="ACTIONS",

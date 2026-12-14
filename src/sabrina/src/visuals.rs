@@ -187,6 +187,10 @@ fn setup(
         .capture
         .as_deref()
         .is_some_and(|k| k.starts_with("graphics-") || k.starts_with("pose-") || k == "rig");
+    let portrait = options
+        .capture
+        .as_deref()
+        .is_some_and(|k| k.starts_with("pose-face"));
     let casting = options.capture.as_deref() == Some("throw");
     // A single cascade covers the fixed orthographic stage.
     commands.insert_resource(DirectionalLightShadowMap {
@@ -216,7 +220,9 @@ fn setup(
         },
         Projection::from(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical {
-                viewport_height: if close {
+                viewport_height: if portrait {
+                    1.65
+                } else if close {
                     7.5
                 } else if casting {
                     11.0
@@ -227,7 +233,17 @@ fn setup(
             far: 150.0,
             ..OrthographicProjection::default_3d()
         }),
-        Transform::from_xyz(0.0, if close || casting { 8.5 } else { 9.2 }, 36.0),
+        Transform::from_xyz(
+            0.0,
+            if portrait {
+                9.55
+            } else if close || casting {
+                8.5
+            } else {
+                9.2
+            },
+            36.0,
+        ),
         background_fog(),
     ));
     if options.direct_draw {

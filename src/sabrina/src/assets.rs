@@ -352,9 +352,15 @@ pub(crate) fn finish_load(
             f.life.active = false;
         }
         if let Some(k) = &options.capture {
-            if k == "pose-idle" {
+            if k == "pose-idle" || k.starts_with("pose-face") {
                 simulation.0.sabrina.motion.velocity = reef_sim::v(0.0, 0.0);
                 simulation.0.sabrina.swimming.pitch = 0.65;
+            }
+            if k.starts_with("pose-face-sing") {
+                // Pick the open vowel at the same camera angle as pose-face.
+                simulation.0.sabrina.song.active = true;
+                simulation.0.sabrina.song.strength = 1.0;
+                simulation.0.session.time = std::f32::consts::FRAC_PI_2 / 4.7;
             }
             if k.contains("dive") {
                 simulation.0.sabrina.swimming.pitch = -1.1;
@@ -933,7 +939,13 @@ pub(crate) fn correct_bones(
     } else {
         1.0
     };
-    let gaze = (-s.swimming.pitch * 0.55).clamp(-0.65, 0.06)
+    // Keep the resting gaze just above the horizon. The local Y axis
+    // follows the neck, so the turn mirrors smoothly as she changes sides.
+    let note = s.song.strength * motion;
+    let portrait = rest.max(note);
+    let turn = -0.105 * portrait * s.swimming.yaw.cos();
+    let gaze = 0.21 * portrait
+        + (-s.swimming.pitch * 0.55).clamp(-0.65, 0.06)
         + motion * (0.018 * (time * 0.87).sin() + 0.009 * (time * 1.71).sin());
     // Parent corrections are applied before child corrections, and restored before
     // the next animation evaluation, including joints with optimized-out tracks.
@@ -971,6 +983,10 @@ pub(crate) fn correct_bones(
             if let Ok(mut t) = set.p1().get_mut(e) {
                 bone.original = Some(t.rotation);
                 t.rotation *= Quat::from_axis_angle(axis.normalize_or_zero(), angle);
+                if matches!(name, "Neck" | "Head") {
+                    let share = if name == "Head" { 0.65 } else { 0.35 };
+                    t.rotation *= Quat::from_rotation_y(turn * share);
+                }
             }
         }
     }
@@ -1015,12 +1031,11 @@ fn expression_weights(world: &reef_sim::World, screen: Screen) -> [f32; 4] {
         * (1.0 - smoothstep(1.1, 1.6, sabrina.throw_time));
     let wince = smoothstep(0.45, 0.78, sabrina.vitality.hurt_flash);
     let song = sabrina.song.strength * (1.0 - wince);
-    let sing = song * (0.74 + 0.22 * (time * 4.7).sin());
+    // Keep the strongest note below the full jaw extension of the authored key.
+    let sing = song * (0.62 + 0.16 * (time * 4.7).sin());
     let smile =
         (0.25 + 0.07 * (time * 0.63).sin() + 0.64 * greeting) * (1.0 - wince) * (1.0 - 0.75 * song);
-    let lift = (notice * (0.82 - 0.52 * greeting))
-        .max(0.7 * cast)
-        .max(0.48 * song);
+    let lift = (notice * (0.82 - 0.52 * greeting)).max(0.7 * cast);
     let lids = blink.max(0.83 * wince);
     [lids, smile, sing, lift * (1.0 - lids)]
 }
@@ -1046,12 +1061,17 @@ mod expression_tests {
     fn singing_relaxes_the_smile_and_blinks_close_fully() {
         let mut world = reef_sim::World::default();
         world.sabrina.song.strength = 1.0;
+        world.session.time = std::f32::consts::FRAC_PI_2 / 4.7;
+        let [_, _, peak, lift] = expression_weights(&world, Screen::Playing);
+        assert!(peak > 0.7 && peak < 0.8);
+        assert_eq!(lift, 0.0);
         world.session.time = 2.89;
         let [blink, smile, sing, lift] = expression_weights(&world, Screen::Playing);
         assert_eq!((blink, lift), (1.0, 0.0));
         assert!(smile < 0.1 && sing > 0.5);
         world.session.time = 3.1;
-        assert_eq!(expression_weights(&world, Screen::Playing)[0], 0.0);
+        let [blink, _, _, lift] = expression_weights(&world, Screen::Playing);
+        assert_eq!((blink, lift), (0.0, 0.0));
     }
 }
 
