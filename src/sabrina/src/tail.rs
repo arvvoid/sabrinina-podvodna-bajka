@@ -223,6 +223,7 @@ mod tests {
         for name in [
             "Sabrina_Hair",
             "Sabrina_Face",
+            "Sabrina_Features",
             "Sabrina_Part_1",
             "Sabrina_Part_2",
             "Sabrina_Part_3",
@@ -376,7 +377,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(bodies.len(), 5);
-        assert_eq!(app.world().resource::<Assets<TailMaterial>>().len(), 22);
+        assert_eq!(bodies.len(), 6);
+        assert_eq!(
+            app.world().resource::<Assets<TailMaterial>>().len(),
+            2 * (bodies.len() + tails.len())
+        );
     }
 }

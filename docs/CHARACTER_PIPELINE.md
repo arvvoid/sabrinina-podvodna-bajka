@@ -4,7 +4,7 @@ Maintained Blender sources live in `art/`. They use packed textures and export t
 
 | Asset | Triangles | Bones | Clips |
 |---|---:|---:|---|
-| Sabrina | 60,365 | 90 | Idle, Swim, Turn_Left, Turn_Right, Sing, Wave, Hurt, Throw, Dive, Greeting |
+| Sabrina | 61,601 | 90 | Idle, Swim, Turn_Left, Turn_Right, Sing, Wave, Hurt, Throw, Dive, Greeting |
 | Each of 13 fish | 7,800 | 6 | Idle, Swim |
 | Jellyfish | 9,520 | 28 | Pulse, Nibble, Drift |
 | Reef | 150,000 | — | — |
@@ -30,7 +30,22 @@ Keep all 13 fish and the derived models in `assets/render_lods/`. They are runti
 
 The maintained model uses 33 packed PBR images. The inner curls on `Sabrina_Groom` reuse clean blonde strands from the same texture atlas. Preserve their overlapping UV islands. Restoring the original mapping brings back a dark patch behind the shoulders. To inspect the underside, hide `Sabrina_Surface` and view the hair from the front in Material Preview.
 
-The model has a mermaid-specific rig, a 12% longer tail and small head/eye adjustments. Torso proportions are unchanged.
+The model has a mermaid-specific rig and a 12% longer tail. Torso proportions are unchanged.
+
+### Face
+
+Edit the four relative shape keys on `Sabrina_Surface` in this order. The game blends them in `expression_weights` in `src/sabrina/src/assets.rs`.
+
+| Key | Check at full weight |
+|---|---|
+| `Blink` | Both upper lids meet the lower lids and the blue irises disappear. |
+| `SoftSmile` | Both mouth corners and the cheeks lift together. |
+| `Singing` | The jaw drops and the lips round around a visible opening. |
+| `Wonder` | The brows and upper lids lift slightly. |
+
+Select the `Sabrina_Features` material slot to edit the irises, highlights, upper lashes and inner lip line. These use the `Color` corner attribute and follow the skin in every shape key. When sculpting `Sabrina_Face`, check the details from the side and at half weight for gaps or clipping. Keep the hairline pinned and save all four weights at zero. Use `./tools/run.sh --capture-hr-credits --fullhd` to check the smile under game lighting.
+
+### Rig and poses
 
 Edit this source directly. `rig_sabrina.py` is a model-specific import and repair tool, not a general auto-rigger. Do not rerun a full import over hand-edited artwork.
 
@@ -94,7 +109,7 @@ This creates two smaller meshes per asset without changing the source. LODs shar
 ## Keep these contracts
 
 - glTF converts Blender Z-up to Y-up. Sabrina and fish face +X; jellyfish face +Z. Sabrina's runtime scale is 0.88.
-- Preserve `Hand_R`, six connected tail joints, finger and fin chains, and the `Blink`, `SoftSmile` and `Singing` facial morphs.
+- Preserve `Hand_R`, six connected tail joints, finger and fin chains, and the four [facial morphs](#face) in order.
 - Hair stays one opaque surface with exported tangents. Pin scalp vertices to `Head` and preserve the five hair chains. Do not add facial morphs or baked hair animation; secondary motion runs in-game.
 - Fish use `Root`, `Spine`, `Peduncle`, `Caudal`, `Fin_L` and `Fin_R`, with one material surface each.
 - Keep `Jelly_Skin` and `Jelly_Face` separate. Only the skin is translucent.

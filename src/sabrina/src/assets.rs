@@ -3,7 +3,7 @@
 //! Shared glTF resources, per-actor rigs and presentation-only pose corrections.
 use crate::{
     app::{Options, Screen, SessionUi, Simulation, begin},
-    presentation::Presentation,
+    presentation::{Presentation, credits_greeting, smoothstep},
     settings::Preferences,
 };
 use bevy::{
@@ -981,32 +981,77 @@ fn facial_expression(
     rendered: Res<Presentation>,
     mut faces: Query<&mut MorphWeights, With<FacialRig>>,
 ) {
-    let time = rendered.0.session.time;
-    // Unequal intervals and a quick closing/slower opening feel less mechanical.
+    let expression = expression_weights(&rendered.0, ui.screen);
+    for mut face in &mut faces {
+        let weights = face.weights_mut();
+        if weights.len() == expression.len() {
+            weights.copy_from_slice(&expression);
+        }
+    }
+}
+
+/// Shape key order on Sabrina_Surface. Use presentation time so pause and
+/// reduced-motion reading hold the same expression as the rest of the pose.
+fn expression_weights(world: &reef_sim::World, screen: Screen) -> [f32; 4] {
+    let time = world.session.time;
+    let sabrina = &world.sabrina;
+    // Quick close, a moment with lids together, then a slower opening.
     let cycle = time.rem_euclid(11.3);
     let blink = [2.8, 7.7, 8.05]
         .into_iter()
         .map(|start| {
             let t = cycle - start;
-            if (0.0..0.08).contains(&t) {
-                t / 0.08
-            } else if (0.08..0.22).contains(&t) {
-                1.0 - (t - 0.08) / 0.14
-            } else {
-                0.0
-            }
+            smoothstep(0.0, 0.075, t) * (1.0 - smoothstep(0.11, 0.255, t))
         })
         .fold(0.0_f32, f32::max);
-    let mut smile = 0.35 + 0.1 * (time * 0.63).sin();
-    if ui.screen == Screen::Credits {
-        smile += 0.45 * crate::presentation::credits_greeting(time);
+
+    // Notice the viewer before smiling. Both reading pages use the same swim.
+    let (notice, greeting) = if screen.is_reading() {
+        (credits_greeting(time + 0.58), credits_greeting(time))
+    } else {
+        (0.0, 0.0)
+    };
+    let cast = smoothstep(0.65, 1.1, sabrina.throw_time)
+        * (1.0 - smoothstep(1.1, 1.6, sabrina.throw_time));
+    let wince = smoothstep(0.45, 0.78, sabrina.vitality.hurt_flash);
+    let song = sabrina.song.strength * (1.0 - wince);
+    let sing = song * (0.74 + 0.22 * (time * 4.7).sin());
+    let smile =
+        (0.25 + 0.07 * (time * 0.63).sin() + 0.64 * greeting) * (1.0 - wince) * (1.0 - 0.75 * song);
+    let lift = (notice * (0.82 - 0.52 * greeting))
+        .max(0.7 * cast)
+        .max(0.48 * song);
+    let lids = blink.max(0.83 * wince);
+    [lids, smile, sing, lift * (1.0 - lids)]
+}
+
+#[cfg(test)]
+mod expression_tests {
+    use super::*;
+
+    #[test]
+    fn greeting_leads_with_the_eyes_then_smiles_at_the_viewer() {
+        let mut world = reef_sim::World::default();
+        world.session.time = 10.37;
+        let approach = expression_weights(&world, Screen::Credits);
+        world.session.time = crate::presentation::READING_STILL;
+        let greeting = expression_weights(&world, Screen::Credits);
+        assert!(approach[3] > greeting[3]);
+        assert!(greeting[1] > 0.8 && greeting[1] > approach[1]);
+        assert_eq!(greeting, expression_weights(&world, Screen::Help));
+        assert!(expression_weights(&world, Screen::Playing)[1] < 0.4);
     }
-    let sing = rendered.0.sabrina.song.strength * (0.45 + 0.2 * (time * 4.7).sin());
-    for mut face in &mut faces {
-        let weights = face.weights_mut();
-        if weights.len() == 3 {
-            weights.copy_from_slice(&[blink, smile, sing]);
-        }
+
+    #[test]
+    fn singing_relaxes_the_smile_and_blinks_close_fully() {
+        let mut world = reef_sim::World::default();
+        world.sabrina.song.strength = 1.0;
+        world.session.time = 2.89;
+        let [blink, smile, sing, lift] = expression_weights(&world, Screen::Playing);
+        assert_eq!((blink, lift), (1.0, 0.0));
+        assert!(smile < 0.1 && sing > 0.5);
+        world.session.time = 3.1;
+        assert_eq!(expression_weights(&world, Screen::Playing)[0], 0.0);
     }
 }
 

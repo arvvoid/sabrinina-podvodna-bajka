@@ -37,6 +37,32 @@ def check_hair_roots(rig, body, groom):
         assert abs(pins[a] - pins[b]) <= 8 * distance + 1e-5, "Abrupt scalp weight change"
 
 
+def check_expressions(body):
+    """Measure the lid and mouth shapes in the head's tilted rest frame."""
+    mesh = body.data
+    features = sorted({
+        i for f in mesh.polygons if mesh.materials[f.material_index].name == "Sabrina_Features"
+        for i in f.vertices
+    })
+    assert features, "Missing eye and lip details"
+    tilt = math.radians(35)
+    up = np.array([math.cos(tilt), 0, math.sin(tilt)])
+    height = {}
+    for key in mesh.shape_keys.key_blocks:
+        points = np.array([key.data[i].co[:] for i in features])
+        height[key.name] = points @ up
+    rest = height["Basis"]
+    across = np.array([mesh.vertices[i].co.y for i in features])
+    for side in (-1, 1):
+        eye = (rest > 1.6) & (across * side > 0)
+        assert np.ptp(height["Blink"][eye]) < 0.4 * np.ptp(rest[eye]), "Incomplete blink"
+        assert np.ptp(height["Wonder"][eye]) > np.ptp(rest[eye]), "Upper lid should rise"
+        corner = (rest < 1.6) & (across * side > 0.035)
+        assert (height["SoftSmile"] - rest)[corner].mean() > 0.008, "Mouth corner must lift"
+    lips = (rest < 1.6) & (abs(across) < 0.01)
+    assert np.ptp(height["Singing"][lips]) > 0.02, "Singing must part the lips"
+
+
 def elbow_sections(rig, body):
     """Measure two radial widths of a thin rest-space ring at each elbow."""
     rest = np.array([(*v.co, 1.0) for v in body.data.vertices])
@@ -122,6 +148,7 @@ def main():
     ]
     assert len(meshes) == 2
     body = bpy.data.objects["Sabrina_Surface"]
+    check_expressions(body)
     check_hair_roots(rig, body, bpy.data.objects["Sabrina_Groom"])
     sections = elbow_sections(rig, body)
     geometry = []

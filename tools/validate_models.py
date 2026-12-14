@@ -364,25 +364,23 @@ def main():
             hair_meshes.append(mesh)
             continue
         facial_meshes.append(mesh)
-        assert mesh.get("extras", {}).get("targetNames") == [
-            "Blink",
-            "SoftSmile",
-            "Singing",
-        ]
-        assert all(
-            w == 0 for w in mesh.get("weights", [])
-        ), "Neutral facial weights must be zero"
-        affected = [False] * 3
+        expressions = ["Blink", "SoftSmile", "Singing", "Wonder"]
+        assert mesh.get("extras", {}).get("targetNames") == expressions
+        assert mesh.get("weights") == [0] * len(expressions), "Neutral facial weights must be zero"
+        assert {"Sabrina_Face", "Sabrina_Features"} <= names
         for primitive in mesh["primitives"]:
-            assert len(primitive["targets"]) == 3
+            surface = document["materials"][primitive["material"]]["name"]
+            assert len(primitive["targets"]) == len(expressions)
             count = document["accessors"][primitive["attributes"]["POSITION"]]["count"]
             for index, target in enumerate(primitive["targets"]):
                 delta = values(document, binary, target["POSITION"])
                 assert len(delta) == count
                 maximum = max(sum(x * x for x in row) ** 0.5 for row in delta)
                 assert maximum < 0.08
-                affected[index] |= maximum > 0
-        assert all(affected), "Each facial expression must actually deform the face"
+                if surface in {"Sabrina_Face", "Sabrina_Features"}:
+                    assert maximum > 0.001, f"{expressions[index]} must move {surface}"
+                else:
+                    assert maximum < 0.00001, f"{expressions[index]} leaks into {surface}"
     assert len(facial_meshes) == len(hair_meshes) == 1
     hair = hair_meshes[0]
     assert len(hair["primitives"]) == 1, "Hair ribbons must share one material surface"
@@ -428,7 +426,7 @@ def main():
     assert material["pbrMetallicRoughness"].get("baseColorTexture")
     print("Sabrina: textured sculpted groom, 25 weighted hair joints and pinned scalp OK")
     print(
-        "Sabrina: neutral facial weights and bounded Blink/SoftSmile/Singing morphs OK"
+        "Sabrina: neutral facial weights and bounded Blink/SoftSmile/Singing/Wonder morphs OK"
     )
     validate_reef()
     validate_crystal()

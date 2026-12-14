@@ -100,7 +100,7 @@ pub fn reading_position(seconds: f32) -> Vec3 {
         + (u3 - u2) * h * m2
 }
 
-fn smoothstep(start: f32, end: f32, x: f32) -> f32 {
+pub(crate) fn smoothstep(start: f32, end: f32, x: f32) -> f32 {
     let t = ((x - start) / (end - start)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
