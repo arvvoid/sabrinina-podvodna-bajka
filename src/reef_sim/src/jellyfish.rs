@@ -3,6 +3,40 @@
 //! Visitor movement, feeding and contact damage.
 use crate::*;
 
+/// Scratch picks a fresh course every few seconds and turns a little on
+/// each step according to the sine of the visitor's random starting phase.
+fn drift(jellyfish: &mut JellyEntity, round: i32, dt: f32) -> V2 {
+    let behaviour = &mut jellyfish.behaviour;
+    let motion = &mut jellyfish.motion;
+    behaviour.turn_in -= dt;
+    if behaviour.turn_in <= 0.0 {
+        // Keep each current independent of random draws by passing fish.
+        let mut rng = Rng::new(behaviour.current_seed);
+        behaviour.current_seed = rng.next_u32();
+        // Limit abrupt reversals and keep at least 2.5 s between turns
+        // as the later rounds go beyond the original Scratch game.
+        let angle = motion.direction.y.atan2(motion.direction.x) + rng.range(-1.85, 1.85);
+        motion.direction = v(angle.cos(), angle.sin());
+        behaviour.turn_in = rng.range(5.0, 10.0) - (round as f32 / 1.9).min(2.5);
+    }
+
+    // Turn the underlying flow at the edges. Momentum carries the bell
+    // through the bend before the new current takes over.
+    let mut flow = motion.direction.rotate(-0.28 * behaviour.phase.sin() * dt);
+    let pos = motion.pos;
+    if pos.x.abs() > 13.6 && pos.x * flow.x > 0.0 {
+        flow.x = -pos.x.signum() * flow.x.abs().max(0.6);
+        flow.y = flow.y.signum() * flow.y.abs().max(0.5);
+    }
+    if (pos.y > 14.5 && flow.y > 0.0) || (pos.y < 3.5 && flow.y < 0.0) {
+        flow.y = -flow.y.signum() * flow.y.abs().max(0.6);
+        flow.x = flow.x.signum() * flow.x.abs().max(0.5);
+    }
+    motion.direction = flow.unit();
+    let pulse = behaviour.time * (1.35 + behaviour.kind as f32 * 0.17) + behaviour.phase;
+    motion.direction * (0.80 + 0.12 * pulse.cos()) + v(0.0, 0.21 * pulse.sin())
+}
+
 pub fn jellyfish_and_contacts(world: &mut World, dt: f32, events: &mut Events) {
     for index in 0..JELLY_COUNT {
         let mut jellyfish = world.jelly[index];
@@ -31,11 +65,12 @@ pub fn jellyfish_and_contacts(world: &mut World, dt: f32, events: &mut Events) {
         }
         match jellyfish.behaviour.state {
             JellyState::Arriving if !hearing => {
-                jellyfish.motion.pos = jellyfish.motion.pos
-                    + v(
-                        -jellyfish.behaviour.exit_side as f32 * 1.15,
-                        (world.session.time + jellyfish.behaviour.phase).sin() * 0.15,
-                    ) * dt;
+                let phase = jellyfish.behaviour.time + jellyfish.behaviour.phase;
+                jellyfish.motion.velocity = v(
+                    -jellyfish.behaviour.exit_side as f32 * (1.15 + 0.12 * phase.cos()),
+                    jellyfish.motion.direction.y + 0.22 * phase.sin(),
+                );
+                jellyfish.motion.pos = jellyfish.motion.pos + jellyfish.motion.velocity * dt;
             }
             JellyState::Leaving => {
                 jellyfish.motion.pos =
@@ -45,49 +80,16 @@ pub fn jellyfish_and_contacts(world: &mut World, dt: f32, events: &mut Events) {
                 }
             }
             _ => {
-                jellyfish.behaviour.turn_in -= dt;
-                if jellyfish.behaviour.turn_in <= 0.0 {
-                    jellyfish.motion.direction =
-                        v(world.rng.range(-1.0, 1.0), world.rng.range(-0.65, 0.65)).unit();
-                    jellyfish.behaviour.turn_in = world.rng.range(3.0, 6.0)
-                }
-                let mut desired_direction = jellyfish.motion.direction * 0.75;
-                if jellyfish.behaviour.kind != 0 {
-                    let mut nearest = 100.0;
-                    let mut target = v(0.0, 0.0);
-                    for fish in &world.fish {
-                        if fish.life.active
-                            && (fish.motion.pos - jellyfish.motion.pos).length() < nearest
-                        {
-                            nearest = (fish.motion.pos - jellyfish.motion.pos).length();
-                            target = fish.motion.pos
-                        }
-                    }
-                    if nearest < 5.5 {
-                        desired_direction = (target - jellyfish.motion.pos).unit()
-                    }
-                }
-                if hearing {
-                    desired_direction =
-                        (world.sabrina.motion.pos - jellyfish.motion.pos).unit() * 1.1
-                }
-                if jellyfish.motion.pos.x > 14.0 {
-                    desired_direction.x = -1.0
-                }
-                if jellyfish.motion.pos.x < -14.0 {
-                    desired_direction.x = 1.0
-                }
-                if jellyfish.motion.pos.y > 15.0 {
-                    desired_direction.y = -0.6
-                }
-                if jellyfish.motion.pos.y < 3.0 {
-                    desired_direction.y = 0.6
-                }
-                desired_direction.y +=
-                    (world.session.time * 1.4 + jellyfish.behaviour.phase).sin() * 0.3;
+                let desired_direction = if hearing {
+                    (world.sabrina.motion.pos - jellyfish.motion.pos).unit() * 1.1
+                } else {
+                    drift(&mut jellyfish, world.session.cycle, dt)
+                };
                 let speed = visitor_speed(world);
+                let response = if hearing { 2.0 } else { 1.25 };
                 jellyfish.motion.velocity = jellyfish.motion.velocity
-                    + (desired_direction * speed - jellyfish.motion.velocity) * (dt * 2.0).min(1.0);
+                    + (desired_direction * speed - jellyfish.motion.velocity)
+                        * (dt * response).min(1.0);
                 jellyfish.motion.pos = jellyfish.motion.pos + jellyfish.motion.velocity * dt;
             }
         }

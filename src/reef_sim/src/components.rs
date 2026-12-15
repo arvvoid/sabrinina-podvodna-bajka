@@ -142,11 +142,13 @@ component!(FishAppearance {
 });
 component!(FishSwimming {
     phase: f32 = 0.0,
+    cadence: f32 = 0.65,
+    base_step: f32 = 2.0,
+    surge: f32 = 0.0,
     turn_in: f32 = 0.0,
     cruise_heading: f32 = 0.0,
     speed: f32 = 1.0,
-    tail_phase: f32 = 0.0,
-    avoidance: V2 = v(0.0, 0.0)
+    tail_phase: f32 = 0.0
 });
 component!(WaterContact {
     impulse: V2 = v(0.0, 0.0),
@@ -173,6 +175,7 @@ component!(JellyBehaviour {
     state: JellyState = JellyState::Hidden,
     time: f32 = 0.0,
     turn_in: f32 = 0.0,
+    current_seed: u32 = 0,
     eat_wait: f32 = 0.0,
     phase: f32 = 0.0,
     eaten: i32 = 0,

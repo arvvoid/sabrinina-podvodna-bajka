@@ -21,11 +21,19 @@ Rounds stay active until all departing jellyfish disappear. Only then is the sur
 
 Unbubbled departing jellyfish remain threats for fish avoidance and rescue eligibility even at zero health, but cannot take further damage or become Crystal chain targets. Song and Wave rescue rewards require at least six units of clearance from every arriving, hungry or departing visitor, including bubbled visitors.
 
-Jellyfish switch from arriving to normal hungry steering after 4.5 seconds whether or not they hear Sabrina's song. Bubbles still immobilize them; an overdue arrival transition happens when the bubble releases. Opposing visitors must not remain locked in inward arrival movement at the center.
+Jellyfish switch from arriving to drifting after 4.5 seconds. Each visitor carries a separate random seed for its current. Its course curves between changes of direction, with a gentle vertical pulse and rounded turns at the edges. Fish positions and population have no influence on that course. Feeding still requires physical contact. Sabrina's song draws arriving and hungry jellyfish toward her within its radius. Bubbles immobilize them, and an overdue arrival transition happens when the bubble releases.
+
+### Fish paths
+
+The original Scratch clones turn by twice the current step length in degrees times the sine of a phase that advances four degrees per tick. The turn changes the heading itself. In `reef_sim/src/fish.rs`, the difference between successive cosines integrates that sine. Each fish also has a cosine lift, its own starting direction, phase, stride and cadence. Smooth speed changes and a slower clock adapt the turns to the size of the 3D fish. Edge arrivals start facing inward.
+
+Fish cross freely in gameplay, Aquarium and the reading screens. They still react to Sabrina and avoid dangerous jellyfish during play. When both fish are following an active song, their spacing grows over the first 0.4 seconds of shared listening. The contact solver separates overlapping bodies without a bounce. Fish carried by a wave or teleporting are exempt. Spacing stops when either fish leaves the song or Sabrina stops singing.
 
 ## Rendering and animation
 
 Actors use persistent entity roots and pooled visuals. Animated instances have separate skeletons but share meshes, textures and animation resources. Hidden fish and jellyfish stop animating; screen-size LODs use hysteresis.
+
+Fish point along the interpolated heading in the plane of the reef. When a turn passes vertical, the rig rolls around its forward axis to bring the other flank into view. A small dead zone keeps it steady during a near-vertical climb.
 
 Help and Credits run a separate presentation aquarium without advancing gameplay. Returning restores the presented world, animation and hair state, fish-root facing and transforms, and crystal trail history. Switching between reading pages retains the original snapshot so returning to Pause preserves the pre-reading pose and effects.
 

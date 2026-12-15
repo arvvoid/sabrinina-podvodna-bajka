@@ -59,8 +59,10 @@ pub fn begin_visit(world: &mut World) {
             world.rng.range(-0.2, 0.2),
         );
         jellyfish.behaviour.kind = (world.session.cycle + i as i32) % 3;
-        jellyfish.behaviour.phase = world.rng.range(0.0, 6.28);
-        jellyfish.behaviour.turn_in = 4.0;
+        jellyfish.behaviour.current_seed = world.rng.next_u32();
+        jellyfish.behaviour.phase =
+            jellyfish.behaviour.current_seed as f32 * (std::f32::consts::TAU / u32::MAX as f32);
+        jellyfish.behaviour.turn_in = 4.0 + 1.5 * jellyfish.behaviour.phase.cos();
     }
 }
 
