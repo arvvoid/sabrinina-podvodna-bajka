@@ -342,7 +342,7 @@ def shoulder_motion(name, phase, sign, front):
 
 
 def greeting_arm(side, seconds, glide, wrist):
-    """Shoulder drop, forward swing and elbow flexion in degrees."""
+    """Return arm and wrist angles in degrees, and palm rotation in radians."""
     # The near hand waves twice. The other arm sculls, then both open
     # for the turn, draw in to spin and fan out to slow the exit.
     palm_turn = 0.0
@@ -696,7 +696,7 @@ def refine_head(rig):
 
 
 def reweight_hair_roots():
-    """Update only the attachment band in the maintained, tilted rest pose."""
+    """Update the attachment band on the older multi-chain groom, not the single braid."""
     groom = bpy.data.objects["Sabrina_Groom"]
     back = Vector((-math.sin(TILT), 0, math.cos(TILT)))
     crown = Vector((math.cos(TILT), 0, math.sin(TILT)))

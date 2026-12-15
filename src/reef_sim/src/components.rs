@@ -164,7 +164,6 @@ component!(FishRescue {
     wave_flow: f32 = 0.0,
     song_escort: f32 = 0.0,
     song_risk_cycle: i32 = -1,
-    song_rescued_cycle: i32 = -1,
     wave_escape: f32 = 0.0
 });
 component!(FishLife {

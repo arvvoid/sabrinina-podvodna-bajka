@@ -277,12 +277,13 @@ class Hair:
             bpy.data.meshes.remove(old)
         groups = [obj.vertex_groups.new(name=n) for n in NAMES]
         # Share the root with Head over a broad band. Fibres at the same
-        # height in all three plaits receive the same pair of joint weights.
+        # height in all three strands receive the same pair of joint weights.
         position = (BRAID_ROOT - xyz[:, 1]) / BRAID_LENGTH * LINKS
         weights = np.clip(1 - np.abs(position[:, None] - np.arange(LINKS + 1)), 0, 1)
-        weights[:, 0] = np.maximum(weights[:, 0], (position <= 0) | ~np.array(self.free))
-        weights[~np.array(self.free), 1:] = 0
-        weights[(position >= LINKS) & np.array(self.free), -1] = 1
+        free = np.array(self.free)
+        weights[:, 0] = np.maximum(weights[:, 0], (position <= 0) | ~free)
+        weights[~free, 1:] = 0
+        weights[(position >= LINKS) & free, -1] = 1
         for group, values in zip(groups, weights.T):
             for i in np.flatnonzero(values > 1e-6):
                 group.add([int(i)], float(values[i]), "REPLACE")
@@ -499,7 +500,7 @@ def headband(hair):
     rays = unit(np.stack((np.sin(a), np.cos(a), 0.44 * np.cos(a) + 0.11), axis=1))
     radii = np.array([0.6 - mesh.ray_cast(base + 0.6 * d, -d)[3] for d in rays])
     # Fit a continuous arch over the grooves between individual locks.
-    # Average the left and right silhouette, then fair the curvature.
+    # Use the larger radius from each mirrored pair, then smooth the arch.
     radius = np.maximum(radii, radii[::-1])
     for _ in range(90):
         radius[1:-1] = 0.5 * radius[1:-1] + 0.25 * (radius[:-2] + radius[2:])
@@ -573,7 +574,7 @@ def main():
     framing(hair)
     # Round the crown over the part.
     xyz = np.asarray(hair.vertices)
-    x, y, z = xyz.T
+    x, y, _ = xyz.T
     crest = smooth(1.907, 2.035, y)
     y += crest * (0.027 * np.exp(-(x / 0.060)**2) - 0.007 * np.exp(-((abs(x) - 0.098) / 0.062)**2))
     hair.vertices = list(xyz)

@@ -63,6 +63,13 @@ pub fn threat_distance(world: &World, position: V2) -> f32 {
         })
 }
 
+// A bubble stops a sting, but the fish still needs room to escape before it pops.
+pub(crate) fn clear_of_visitors(world: &World, position: V2) -> bool {
+    world.jelly.iter().all(|j| {
+        j.behaviour.state == JellyState::Hidden || (j.motion.pos - position).length() >= 6.0
+    })
+}
+
 pub fn visitor_speed(world: &World) -> f32 {
     // Smoothly increasing, asymptotically bounded so late rounds stay playable.
     let round = (world.session.cycle - 1).max(0) as f32;

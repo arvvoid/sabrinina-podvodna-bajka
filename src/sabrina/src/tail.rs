@@ -92,9 +92,7 @@ fn bind(
     preferences: Res<Preferences>,
 ) {
     for (entity, surface, name) in &surfaces {
-        if surface.actor != Actor::Sabrina
-            || matches!(name.0.as_str(), "Sabrina_Hair" | "Sabrina_Wisps")
-        {
+        if surface.actor != Actor::Sabrina || crate::hair::is_hair_material(&name.0) {
             continue;
         }
         let tintable = is_tail(&name.0);
@@ -105,17 +103,13 @@ fn bind(
             continue;
         };
         // The features mesh shares one draw call for eyes, lashes, mouth and ears.
-        let skin_fill = match name.0.as_str() {
-            "Sabrina_Face" | "Sabrina_Features" | "Sabrina_Part_3" => 1.0,
-            "Sabrina_Part_4" | "Sabrina_Part_5" => 0.76,
-            _ => 0.0,
+        let skin = match name.0.as_str() {
+            "Sabrina_Face" => Vec2::new(1.0, -1.0),
+            "Sabrina_Features" => Vec2::new(1.0, 1.0),
+            "Sabrina_Part_3" => Vec2::new(1.0, 0.0),
+            "Sabrina_Part_4" | "Sabrina_Part_5" => Vec2::new(0.76, 0.0),
+            _ => Vec2::ZERO,
         };
-        let surface_kind = match name.0.as_str() {
-            "Sabrina_Face" => -1.0,
-            "Sabrina_Features" => 1.0,
-            _ => 0.0,
-        };
-        let skin = Vec2::new(skin_fill, surface_kind);
         let normal = materials.add(ExtendedMaterial {
             base: normal.clone(),
             extension: TailExtension {

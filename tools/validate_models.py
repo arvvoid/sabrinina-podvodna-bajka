@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Luka Dežulović
 # SPDX-License-Identifier: Apache-2.0
-"""Validate shipped rigged glTF assets without requiring Blender or Godot."""
+"""Validate shipped glTF assets using only the Python standard library."""
 
 import json
 import math
@@ -297,7 +297,8 @@ def main():
                 for joint in names
                 for token in ("thigh", "calf", "knee", "foot", "toe", "ankle")
             ), "Mermaid must not retain humanoid leg joints"
-            required = {f"Tail_{i}" for i in range(1, 7)}
+            tail = [f"Tail_{i}" for i in range(1, 7)]
+            required = set(tail)
             assert {n for n in names if n.startswith("Hair_")} == set(BRAID), (
                 "Expected one ten-joint braid"
             )
@@ -315,15 +316,14 @@ def main():
             required |= {f"{fin}_{side}" for fin in ("Fluke", "FlukeTip") for side in ("L", "R")}
             required |= {f"Elbow_{side}" for side in ("L", "R")}
             assert required <= names, f"Mermaid missing anatomical joints: {required - names}"
-            tail = [f"Tail_{i}" for i in range(1, 7)]
             for chain in (tail, ("Head", *BRAID)):
                 for parent, child in zip(chain, chain[1:]):
                     assert by_name[child] in document["nodes"][by_name[parent]].get("children", []), (
                         f"{child} must inherit {parent}"
                     )
             for side in ("L", "R"):
-                shoulder = document["nodes"][by_name["Clavicle_" + side]]
-                assert by_name["UpperArm_" + side] in shoulder.get(
+                clavicle = document["nodes"][by_name["Clavicle_" + side]]
+                assert by_name["UpperArm_" + side] in clavicle.get(
                     "children", []
                 ), "Arm must inherit its collarbone"
                 upper = document["nodes"][by_name["UpperArm_" + side]]

@@ -154,10 +154,15 @@ impl ReadingPose {
     }
 }
 
+fn reading_spin(seconds: f32) -> f32 {
+    let loops = seconds.div_euclid(READING_LOOP);
+    let phase = seconds.rem_euclid(READING_LOOP);
+    -std::f32::consts::TAU * (loops + smoothstep(13.6, 15.4, phase))
+}
+
 pub fn reading_pose(seconds: f32) -> ReadingPose {
     let position = reading_position(seconds);
     let s = seconds.rem_euclid(READING_LOOP);
-    let loops = seconds.div_euclid(READING_LOOP);
     // Average over most of a stroke so the shoulders lead into each bend.
     let velocity = |t: f32| reading_position(t + 0.5) - reading_position(t - 0.5);
     let v = velocity(seconds);
@@ -170,7 +175,7 @@ pub fn reading_pose(seconds: f32) -> ReadingPose {
         scale: apparent_scale(position.z),
         heading: Quat::from_rotation_y((-v.z).atan2(v.x))
             * Quat::from_rotation_z(v.y.atan2(horizontal)),
-        spin: -std::f32::consts::TAU * (loops + smoothstep(13.6, 15.4, s)),
+        spin: reading_spin(seconds),
         face: std::f32::consts::FRAC_PI_6
             * smoothstep(10.0, 11.0, s)
             * (1.0 - smoothstep(12.5, 13.25, s)),
@@ -221,7 +226,7 @@ impl ReadingPerformance {
                 let steering = 1.0 - smoothstep(12.9, 13.25, phase) + smoothstep(14.6, 16.4, phase);
                 self.yaw += (world.sabrina.swimming.yaw - self.yaw) * steering;
                 world.sabrina.motion.pos = sim::v(next.x, next.y);
-                world.sabrina.swimming.yaw = self.yaw + reading_pose(world.session.time).spin;
+                world.sabrina.swimming.yaw = self.yaw + reading_spin(world.session.time);
             }
         }
         if let Some(previous) = &self.previous {

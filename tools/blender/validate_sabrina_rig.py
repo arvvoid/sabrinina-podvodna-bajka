@@ -159,7 +159,7 @@ def check_eyes(mesh, eyes, lashes, irises, front):
         pose = blend(mesh, **weights)
         skin = skin_tree(mesh, pose)
         gap = np.array([skin.find_nearest(Vector(pose[i]))[3] for i in lashes])
-        # Half of each lash line is its root along the lid; the tips may overhang the eye.
+        # Lash roots stay close to the lid, but the tips may overhang the eye.
         assert np.median(gap) < 0.004 and gap.max() < 0.03, f"Lashes left the lid {weights}"
 
 

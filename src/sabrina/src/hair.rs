@@ -3,7 +3,7 @@
 //! A root-pinned braid with spring-damped flow and pose-dependent back clearance.
 use crate::{
     assets::{Actor, CharacterSurface, CorrectBone},
-    presentation::Presentation,
+    presentation::{Presentation, smoothstep},
     settings::Preferences,
 };
 use bevy::{
@@ -136,11 +136,6 @@ impl Torso {
     }
 }
 
-fn smoothstep(a: f32, b: f32, value: f32) -> f32 {
-    let t = ((value - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 /// Fraction of the way from the nape to the loose tips.
 fn fraction(index: usize) -> f32 {
     index as f32 / (HAIR_SEGMENTS - 1) as f32
@@ -271,7 +266,7 @@ impl Water {
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub(crate) struct HairExtension {
-    // Packed as time, motion scale, swim effort, hurt tint; matches hair.wesl.
+    // Time, motion scale, swim effort, hurt tint. Only the tint is read by hair.wesl.
     #[uniform(100)]
     pub settings: Vec4,
 }
@@ -311,6 +306,10 @@ impl Plugin for HairPlugin {
     }
 }
 
+pub(crate) fn is_hair_material(name: &str) -> bool {
+    matches!(name, "Sabrina_Hair" | "Sabrina_Wisps")
+}
+
 fn bind(
     mut commands: Commands,
     surfaces: Query<
@@ -326,9 +325,7 @@ fn bind(
     mut hair: ResMut<Assets<HairMaterial>>,
 ) {
     for (entity, surface, name, handle) in &surfaces {
-        if surface.actor != Actor::Sabrina
-            || !matches!(name.0.as_str(), "Sabrina_Hair" | "Sabrina_Wisps")
-        {
+        if surface.actor != Actor::Sabrina || !is_hair_material(&name.0) {
             continue;
         }
         let Some(source) = standard.get(&handle.0) else {
@@ -381,7 +378,9 @@ fn flow(
     if ui.loaded && ui.screen.is_reading() {
         if reading.is_none() {
             *reading = Some(ReadingHair {
-                motion: motion.clone(),
+                // The reading scene has its own clock. Start with still hair even
+                // if that clock happens to match the paused game.
+                motion: std::mem::take(&mut *motion),
                 bones: bones
                     .iter()
                     .map(|(entity, transform, bone)| {
@@ -459,11 +458,12 @@ fn flow(
     };
     // ECS iteration order needn't match the hierarchy. Child translations
     // are the exported link lengths, so skinning follows the authored curve.
+    let reset_springs = first_pose || !(0.0..=0.5).contains(&dt);
     let mut chain = [None; HAIR_SEGMENTS];
     for (entity, transform, mut bone) in &mut bones {
         chain[bone.segment] = Some((entity, transform.translation));
         let t = fraction(bone.segment);
-        if first_pose || !(0.0..=0.5).contains(&dt) {
+        if reset_springs {
             // Seeking to another scene must not expose a frame of bind pose
             // or carry over the previous swimmer's velocity.
             bone.spring = Spring {
@@ -682,12 +682,14 @@ mod tests {
                 HairBone::new("Hair_0_1", Quat::from_rotation_z(2.85)).unwrap(),
             ))
             .id();
+        // Pause just before the reduced-motion reading pose at 11.5 s. A time
+        // jump alone won't tell the springs that the scene has changed.
         for step in 0..30 {
             app.world_mut()
                 .resource_mut::<Presentation>()
                 .0
                 .session
-                .time = 10.0 + step as f32 / 60.0;
+                .time = 11.0 + step as f32 / 60.0;
             app.update();
         }
         let saved_world = app.world().resource::<Presentation>().0.clone();
@@ -706,6 +708,11 @@ mod tests {
                 };
                 rendered.0.sabrina.motion.velocity = reef_sim::v(4.0, 1.0);
                 app.update();
+                if step == 0 {
+                    let spring = &app.world().get::<HairBone>(bone).unwrap().spring;
+                    assert_eq!(spring.velocity, Vec2::ZERO);
+                    assert_eq!(app.world().resource::<HairMotion>().impulse, Vec2::ZERO);
+                }
             }
             assert_ne!(
                 app.world().get::<Transform>(bone).unwrap().rotation,

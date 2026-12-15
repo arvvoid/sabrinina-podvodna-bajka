@@ -183,15 +183,12 @@ fn setup(
     preferences: Res<Preferences>,
     options: Res<Options>,
 ) {
-    let close = options
-        .capture
-        .as_deref()
-        .is_some_and(|k| k.starts_with("graphics-") || k.starts_with("pose-") || k == "rig");
-    let portrait = options
-        .capture
-        .as_deref()
-        .is_some_and(|k| k.starts_with("pose-face"));
-    let casting = options.capture.as_deref() == Some("throw");
+    let (viewport_height, camera_y) = match options.capture.as_deref() {
+        Some(k) if k.starts_with("pose-face") => (1.65, 9.55),
+        Some(k) if k.starts_with("graphics-") || k.starts_with("pose-") || k == "rig" => (7.5, 8.5),
+        Some("throw") => (11.0, 8.5),
+        _ => (19.5, 9.2),
+    };
     // A single cascade covers the fixed orthographic stage.
     commands.insert_resource(DirectionalLightShadowMap {
         size: quality_shadow_map_size(preferences.quality),
@@ -219,31 +216,11 @@ fn setup(
             ..default()
         },
         Projection::from(OrthographicProjection {
-            scaling_mode: ScalingMode::FixedVertical {
-                viewport_height: if portrait {
-                    1.65
-                } else if close {
-                    7.5
-                } else if casting {
-                    11.0
-                } else {
-                    19.5
-                },
-            },
+            scaling_mode: ScalingMode::FixedVertical { viewport_height },
             far: 150.0,
             ..OrthographicProjection::default_3d()
         }),
-        Transform::from_xyz(
-            0.0,
-            if portrait {
-                9.55
-            } else if close || casting {
-                8.5
-            } else {
-                9.2
-            },
-            36.0,
-        ),
+        Transform::from_xyz(0.0, camera_y, 36.0),
         background_fog(),
     ));
     if options.direct_draw {

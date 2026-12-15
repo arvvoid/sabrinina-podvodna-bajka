@@ -5,9 +5,9 @@
 blender --background art/characters/sabrina.blend --python-exit-code 1 \
     --python tools/blender/build_sabrina_head.py
 
-The head is one closed skin with edge loops around the eye openings and the
-mouth, eyeballs behind the lids, lashes and a mouth interior. The body neck loop and the
-separately skinned braid and hairline are preserved.
+The skin has edge loops around the eyes and mouth. The rebuild also creates
+separate eyes, lashes, ears and a mouth interior. It preserves the body's
+neck loop and the separately skinned groom.
 Running it again replaces the head it built before, including hand edits to it.
 
 Measurements use the Head bone's rest frame: x across, y up the bone and z out
@@ -109,7 +109,7 @@ def skin(p):
     d = join(d, both(lambda q: ellipsoid(q, (0.134, 1.711, 0.041), (0.086, 0.131, 0.121)), p, 0.05), 0.058)
     # Sweep one rounded volume along the mandible. The front of the arch
     # forms the chin and the sides rise smoothly into the jaw angles.
-    x, y, z = p.T
+    x, _, z = p.T
     angle = np.clip(np.arctan2(x / 0.111, (z - 0.090) / 0.180), -1.42, 1.42)
     side = np.sin(angle)
     turn = 1 - np.cos(angle)
@@ -289,7 +289,6 @@ def build_surface(neck_ring):
 
     azimuth = np.empty((columns, rows))
     elevation = np.empty((columns, rows))
-    uniform = np.linspace(0, np.pi, columns)
     # Behind the face the rows spread evenly between the neck and the crown.
     behind = smoothstep(math.radians(42), math.radians(105), COLUMNS)
     for j in range(rows):
@@ -299,7 +298,7 @@ def build_surface(neck_ring):
             elevation[:, j] = bottom_elevation + (ROWS[0] - bottom_elevation) * share
         else:
             spread = smoothstep(EYE_CELLS[3], rows - 1, j)
-            azimuth[:, j] = COLUMNS + (uniform - COLUMNS) * spread
+            azimuth[:, j] = COLUMNS + (even - COLUMNS) * spread
             elevation[:, j] = ROWS[j - JAW_ROWS]
         even_rows = bottom_elevation + (ROWS[-1] - bottom_elevation) * (j + 1) / rows
         elevation[:, j] += (even_rows - elevation[:, j]) * behind
@@ -721,7 +720,7 @@ def lashes(lid, side, droop=0.0):
     faces = [(i, i + 1, count + i + 1, count + i) for i in range(count - 1)]
     a, b, end = 2 * count, 2 * count + 1, 2 * count + 2
     faces += [(0, count, b, a), (a, b, end)]
-    # A few tapered tufts curve out from the outer third of the lash line.
+    # Taper the tufts toward the inner corner, leaving the last quarter bare.
     for i in range(1, 3 * count // 4):
         length = (0.015 + 0.0046 * math.sin(i * 2.71)) * (1 - along[i])
         curl = np.array([side * (0.89 - along[i] + 0.16 * math.cos(i * 3.46)), 0.94 - 1.4 * droop, 0.73])
@@ -818,7 +817,7 @@ def pointed_ear(side):
 
 
 def features(surface, points=None, droop=0.0):
-    """Eyes, lashes and mouth interior fitted to the given skin positions."""
+    """Fit lashes and mouth lining to the skin while keeping eyes and ears fixed."""
     points = surface["points"] if points is None else points
     tags, partner = surface["tags"], surface["mirror"]
     lid = tags["eye_rings"][3][tags["eye_upper"]]
@@ -831,7 +830,7 @@ def features(surface, points=None, droop=0.0):
         "faces": [tuple(int(v) + int(offset) for v in face)
                   for part, offset in zip(parts, offsets) for face in part[1]],
         "colors": np.concatenate([p[2] for p in parts]),
-        # The game's warm skin fill would tint the eyes; lashes and the mouth take none.
+        # Limit warm skin fill on the eyes and mouth interior; exclude the lashes.
         "fill": np.concatenate([np.full(len(p[0]), amount) for p, amount in zip(parts, (0.44, 0.44, 0, 0, 0.10, 0.76, 0.76))]),
         # Outward reference for each vertex: eyes and lashes face away from the eyeball.
         "outward": np.concatenate([
@@ -903,7 +902,7 @@ def rasterize(uv, triangles, values, size):
         w1 = ((xs - a[0]) * (c[1] - a[1]) - (ys - a[1]) * (c[0] - a[0])) / area
         w2 = ((b[0] - a[0]) * (ys - a[1]) - (b[1] - a[1]) * (xs - a[0])) / area
         w0 = 1 - w1 - w2
-        # Half a texel of overlap keeps neighbouring triangles from leaving gaps.
+        # Allow a small overlap in barycentric coordinates to avoid gaps between triangles.
         inside = (w0 >= -0.02) & (w1 >= -0.02) & (w2 >= -0.02)
         if not inside.any():
             continue
@@ -1065,7 +1064,7 @@ def paint(position, lip, lip_upper, lid, lid_upper, liner, neck, neck_color):
     hollow = spot(x, y, (0.131, 1.553), (0.054, 0.062))
     color *= 1 - (0.085 * hollow * facing)[..., None]
     color *= 1 - (0.061 * cheek_tone)[..., None] * [0.62, 1.0, 1.22]
-    # Fine freckles across the bridge and cheeks. Vary position and size by cell.
+    # Fine freckles across the bridge and cheeks. Vary position and intensity by cell.
     u, v = position[..., 0] / 0.014, (y - 1.623) / 0.012
     seed = np.floor(u) * 47 + np.floor(v) * 183
     jitter = np.sin(seed * 19.13) * 0.31
@@ -1547,7 +1546,7 @@ def build_head(body):
     mesh.polygons.foreach_set("use_smooth", np.ones(len(faces), dtype=bool))
     mesh.update()
 
-    # Face outward: the skin away from its own volume, the details away from the eyes.
+    # Orient each connected island using the skin gradient or its feature's outward vectors.
     outward = np.r_[gradient(points), gradient(ring_points), details["outward"]]
     edit = bmesh.new()
     edit.from_mesh(mesh)
@@ -1578,8 +1577,9 @@ def build_head(body):
 
     # UVs: the skin unwraps into the atlas; faces at the back of the head share one texel.
     uv, hidden = unwrap(points)
-    uv = np.r_[uv, unwrap(ring_points)[0], np.tile(HIDDEN_UV, (len(details["points"]), 1))]
-    hidden = np.r_[hidden, unwrap(ring_points)[1], np.ones(len(details["points"]), dtype=bool)]
+    ring_uv, ring_hidden = unwrap(ring_points)
+    uv = np.r_[uv, ring_uv, np.tile(HIDDEN_UV, (len(details["points"]), 1))]
+    hidden = np.r_[hidden, ring_hidden, np.ones(len(details["points"]), dtype=bool)]
     hidden_face = np.array([any(hidden[v] for v in face) for face in faces])
     corner_uv = uv[loops]
     corner_uv[hidden_face[loop_face]] = HIDDEN_UV

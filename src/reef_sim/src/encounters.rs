@@ -180,27 +180,18 @@ pub fn recovery_and_scoring(world: &mut World, dt: f32, events: &mut Events) {
         if world.fish[index].life.active && world.fish[index].rescue.wave_escape > 0.0 {
             world.fish[index].rescue.wave_escape -= dt;
             if world.fish[index].rescue.wave_escape <= 0.0
-                && world
-                    .jelly
-                    .iter()
-                    .filter(|j| {
-                        matches!(
-                            j.behaviour.state,
-                            JellyState::Hungry | JellyState::Arriving | JellyState::Leaving
-                        )
-                    })
-                    .all(|j| (j.motion.pos - world.fish[index].motion.pos).length() >= 6.0)
+                && clear_of_visitors(world, world.fish[index].motion.pos)
             {
                 award_rescue(world, index);
             }
         }
     }
-    if !world.session.game_over && world.sabrina.vitality.heal_delay <= 0.0 {
+    if world.sabrina.vitality.heal_delay <= 0.0 {
         world.sabrina.vitality.health = (world.sabrina.vitality.health
             + dt * if world.settings.gentle { 1.2 } else { 0.8 })
         .min(100.0)
     }
-    if !world.session.game_over && world.session.water == Water::Visit {
+    if world.session.water == Water::Visit {
         finish_visit(world, events)
     }
 }

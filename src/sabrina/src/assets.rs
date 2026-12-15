@@ -67,6 +67,16 @@ pub struct Palm;
 #[derive(Component)]
 struct FacialRig;
 
+// Apply corrections in parent-before-child order.
+const CORRECTED_BONES: [&str; 6] = [
+    "Tail_1",
+    "Tail_2",
+    "Neck",
+    "Head",
+    "UpperArm_L",
+    "UpperArm_R",
+];
+
 #[derive(Component)]
 pub struct CorrectBone {
     pub root: Entity,
@@ -688,16 +698,7 @@ fn rig_ready(
             if name.as_str() == "Hand_R" {
                 commands.entity(entity).insert(Palm);
             }
-            if [
-                "Tail_1",
-                "Tail_2",
-                "Neck",
-                "Head",
-                "UpperArm_L",
-                "UpperArm_R",
-            ]
-            .contains(&name.as_str())
-            {
+            if CORRECTED_BONES.contains(&name.as_str()) {
                 let rot = relative_rotation(entity, event.entity, &transforms, &parents);
                 commands.entity(entity).insert(CorrectBone {
                     root: event.entity,
@@ -957,16 +958,9 @@ pub(crate) fn correct_bones(
         + 0.155 * greeting
         + (-s.swimming.pitch * 0.55).clamp(-0.65, 0.06)
         + motion * (0.018 * (time * 0.87).sin() + 0.009 * (time * 1.71).sin());
-    // Parent corrections are applied before child corrections, and restored before
-    // the next animation evaluation, including joints with optimized-out tracks.
-    for name in [
-        "Tail_1",
-        "Tail_2",
-        "Neck",
-        "Head",
-        "UpperArm_L",
-        "UpperArm_R",
-    ] {
+    // Restore these before the next animation evaluation, even on joints
+    // whose animation tracks were optimized out.
+    for name in CORRECTED_BONES {
         for (e, mut bone) in &mut bones {
             if bone.name != name {
                 continue;
@@ -1013,8 +1007,8 @@ fn facial_expression(
 ) {
     let world = &rendered.0;
     let time = world.session.time;
-    // The effect restarts on each activation. Follow the audio playhead in
-    // gameplay and use simulation time for silent playback and frame captures.
+    // Follow the audio playhead in gameplay. Without a sink, measure time
+    // from song onset. Captures use the presentation clock directly.
     if world.sabrina.song.strength <= 0.01 {
         *onset = None;
     }
@@ -1096,7 +1090,7 @@ fn expression_weights(world: &reef_sim::World, screen: Screen, phrase: f32) -> [
         })
         .fold(0.0_f32, f32::max);
 
-    // Notice the viewer before smiling. Both reading pages use the same swim.
+    // Both reading pages share the expression, even without the credits wave.
     let (notice, greeting) = if screen.is_reading() {
         (credits_greeting(time + 0.58), credits_greeting(time))
     } else {
@@ -1160,7 +1154,7 @@ mod expression_tests {
     fn singing_relaxes_the_smile_and_blinks_close_fully() {
         let mut world = reef_sim::World::default();
         world.sabrina.song.strength = 1.0;
-        world.session.time = std::f32::consts::FRAC_PI_2 / 4.7;
+        world.session.time = 0.34; // First open vowel in song_pose.
         let [_, _, peak, lift] = expression_weights(&world, Screen::Playing, world.session.time);
         assert!(peak > 0.7 && peak < 0.8);
         assert_eq!(lift, 0.0);

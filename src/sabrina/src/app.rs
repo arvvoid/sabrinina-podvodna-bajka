@@ -429,11 +429,12 @@ pub fn input(
     };
     if let Some(pad) = hints.active.and_then(|entity| pads.get(entity).ok()) {
         let stick = pad.left_stick();
+        let stick_length = stick.length();
         // Re-arm only after returning to neutral. Holding or rotating the
         // stick through a turn must never count as two flicks.
-        if stick.length() < 0.3 {
+        if stick_length < 0.3 {
             *stick_held = false;
-        } else if !*stick_held && stick.length() > 0.7 {
+        } else if !*stick_held && stick_length > 0.7 {
             *stick_held = true;
             tap = if stick.x.abs() > stick.y.abs() {
                 Vec2::X * stick.x.signum()
@@ -444,14 +445,14 @@ pub fn input(
                 trick = Some(chord(tap));
             }
         }
-        if stick.length() > 0.55 && pad.just_pressed(GamepadButton::North) {
+        if stick_length > 0.55 && pad.just_pressed(GamepadButton::North) {
             trick = Some(chord(stick));
         }
         if pad.just_pressed(GamepadButton::LeftTrigger) {
             trick = Some(Trick::Backflip);
         }
-        if stick.length() > 0.2 {
-            movement += stick * ((stick.length() - 0.2) / 0.8 / stick.length());
+        if stick_length > 0.2 {
+            movement += stick * ((stick_length - 0.2) / 0.8 / stick_length);
         }
         pausing |= pad.just_pressed(GamepadButton::Start);
         toggle |= pad.just_pressed(GamepadButton::East);
@@ -500,11 +501,12 @@ pub fn input(
         let p = ray.origin + ray.direction * t;
         pending.0.movement = sim::v(p.x, p.y);
     }
-    // UI consumes pointer clicks before tick so a button cannot also cast a crystal.
+    // Keep press edges pending across render frames without a fixed tick.
     if tap != Vec2::ZERO {
         pending.0.tap = sim::v(tap.x, tap.y);
     }
     pending.0.trick = trick.or(pending.0.trick);
+    // UI consumes pointer clicks before tick so a button cannot also cast a crystal.
     pending.0.cast |= cast;
     pending.0.wave |= wave;
     pending.0.wave_held = wave_held;
