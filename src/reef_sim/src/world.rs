@@ -169,14 +169,25 @@ pub fn add_fish(world: &mut World, count: i32, from_edge: bool) -> i32 {
             },
             world.rng.range(3.0, 15.0),
         );
-        let heading = if world.rng.range(0.0, 1.0) < 0.5 {
-            0.0
+        let heading = if from_edge {
+            let inward = if fish.motion.pos.x < 0.0 {
+                0.0
+            } else {
+                std::f32::consts::PI
+            };
+            inward + world.rng.range(-1.0, 1.0)
         } else {
-            3.14159
-        } + world.rng.range(-0.25, 0.25);
+            world.rng.range(0.0, std::f32::consts::TAU)
+        };
+        // Scratch clones pick a base step of 1, 2 or 3. The fractional part
+        // gives each a distinct rhythm without another gameplay RNG draw.
+        let step = world.rng.range(1.0, 4.0);
+        fish.swimming.base_step = step.floor();
+        fish.swimming.cadence = 0.54 + 0.24 * step.fract();
         fish.swimming.cruise_heading = heading;
-        fish.swimming.speed = 0.8 + fish.appearance.size * 0.65;
         fish.swimming.tail_phase = world.rng.range(0.0, 6.283);
+        fish.swimming.surge = fish.swimming.tail_phase.sin();
+        fish.swimming.speed = fish::cruise_speed(&fish.swimming);
         fish.motion.direction = v(heading.cos(), heading.sin());
         fish.motion.velocity = fish.motion.direction * fish.swimming.speed;
         fish.swimming.turn_in = world.rng.range(2.0, 6.0);

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stage lighting, actor transforms and pooled effects sampled from presentation.
 use crate::{
-    app::{Options, SessionUi},
+    app::{Options, Screen, SessionUi},
     assets::{Actor, ActorVisual, CharacterSurface},
     presentation::Presentation,
     settings::Preferences,
@@ -183,11 +183,12 @@ fn setup(
     preferences: Res<Preferences>,
     options: Res<Options>,
 ) {
-    let close = options
-        .capture
-        .as_deref()
-        .is_some_and(|k| k.starts_with("graphics-") || k.starts_with("pose-") || k == "rig");
-    let casting = options.capture.as_deref() == Some("throw");
+    let (viewport_height, camera_y) = match options.capture.as_deref() {
+        Some(k) if k.starts_with("pose-face") => (1.65, 9.55),
+        Some(k) if k.starts_with("graphics-") || k.starts_with("pose-") || k == "rig" => (7.5, 8.5),
+        Some("throw") => (11.0, 8.5),
+        _ => (19.5, 9.2),
+    };
     // A single cascade covers the fixed orthographic stage.
     commands.insert_resource(DirectionalLightShadowMap {
         size: quality_shadow_map_size(preferences.quality),
@@ -215,19 +216,11 @@ fn setup(
             ..default()
         },
         Projection::from(OrthographicProjection {
-            scaling_mode: ScalingMode::FixedVertical {
-                viewport_height: if close {
-                    7.5
-                } else if casting {
-                    11.0
-                } else {
-                    19.5
-                },
-            },
+            scaling_mode: ScalingMode::FixedVertical { viewport_height },
             far: 150.0,
             ..OrthographicProjection::default_3d()
         }),
-        Transform::from_xyz(0.0, if close || casting { 8.5 } else { 9.2 }, 36.0),
+        Transform::from_xyz(0.0, camera_y, 36.0),
         background_fog(),
     ));
     if options.direct_draw {
@@ -500,6 +493,27 @@ fn bind_reef(
     }
 }
 
+/// Keep the nose tangent to the path through a loop. Roll around that
+/// tangent to present the other flank without yawing away from the path.
+fn fish_orientation(fish: &sim::FishEntity, roll: &mut f32, dt: f32) -> Quat {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let d = fish.motion.direction;
+    // Near vertical, finish the previous bank. Small changes of direction
+    // while dodging a neighbour should not start a succession of flips.
+    let left = if d.x.abs() < 0.10 {
+        *roll > FRAC_PI_2
+    } else {
+        d.x < 0.0
+    };
+    let target = if left { PI } else { 0.0 };
+    if dt > 0.0 && fish.appearance.birth <= dt {
+        *roll = target;
+    } else {
+        *roll += (target - *roll) * (1.0 - (-8.0 * dt).exp());
+    }
+    Quat::from_rotation_z(d.y.atan2(d.x)) * Quat::from_rotation_x(*roll)
+}
+
 fn actors(
     rendered: Res<Presentation>,
     ui: Res<SessionUi>,
@@ -521,14 +535,14 @@ fn actors(
                 actors
                     .iter()
                     .filter(|(_, actor, _, _, _)| matches!(actor, Actor::Fish(_)))
-                    .map(|(entity, _, view, transform, _)| (entity, view.yaw, *transform))
+                    .map(|(entity, _, view, transform, _)| (entity, view.fish_roll, *transform))
                     .collect(),
             );
         }
     } else if let Some(saved) = reading.take() {
-        for (entity, yaw, transform) in saved {
+        for (entity, roll, transform) in saved {
             if let Ok((_, _, mut view, mut root, _)) = actors.get_mut(entity) {
-                view.yaw = yaw;
+                view.fish_roll = roll;
                 // Hidden pooled roots are not updated by the normal actor pass.
                 *root = transform;
             }
@@ -557,22 +571,37 @@ fn actors(
                     0.5,
                 );
                 next.rotation = Quat::from_rotation_y(sim::sabrina_visual_yaw(s))
-                    * Quat::from_rotation_z(s.swimming.pitch);
+                    * Quat::from_rotation_z(sim::visual_pitch(s))
+                    * Quat::from_rotation_x(s.maneuver.roll());
                 let pulse = if s.vitality.invulnerable > 0.0 {
                     0.94 + 0.06 * (t * 5.0).sin()
                 } else {
                     1.0
                 };
                 next.scale = Vec3::splat(pulse);
+                if s.maneuver.passing() {
+                    // Keep the entire swimmer visible to the depth buffer.
+                    // Only the actual rock and columns should occlude her.
+                    next.translation.z = sim::passage::depth(s);
+                    next.scale *= sim::passage::scale(s);
+                } else if let sim::moves::SwimMove::Dash(direction) = s.maneuver.kind {
+                    let sweep = (s.maneuver.progress * std::f32::consts::PI).sin();
+                    next.rotation *=
+                        Quat::from_rotation_x(0.35 * sweep * motion * (direction.x + direction.y));
+                }
                 if ui.screen.is_reading() {
                     let pose = crate::presentation::reading_pose(t);
                     next.translation.z = pose.position.z;
                     // The camera is orthographic, so depth alone does not change apparent size.
                     next.scale = Vec3::splat(pose.scale);
-                    next.rotation = Quat::from_rotation_y(
-                        sim::sabrina_visual_yaw(s) - pose.face * s.swimming.yaw.cos(),
-                    ) * Quat::from_rotation_z(s.swimming.pitch)
-                        * Quat::from_rotation_x(pose.bank * motion);
+                    next.rotation = if ui.screen == Screen::Credits && !preferences.reduced_motion {
+                        pose.credits_rotation(t, s.swimming.yaw, s.swimming.pitch)
+                    } else {
+                        Quat::from_rotation_y(
+                            sim::sabrina_visual_yaw(s) - pose.face * s.swimming.yaw.cos(),
+                        ) * Quat::from_rotation_z(s.swimming.pitch)
+                            * Quat::from_rotation_x(pose.bank * motion)
+                    };
                 }
             }
             Actor::Fish(i) => {
@@ -586,15 +615,7 @@ fn actors(
                         1.0
                     };
                 next.translation = Vec3::new(f.motion.pos.x, f.motion.pos.y, f.appearance.depth);
-                let target = if f.motion.direction.x < 0.0 {
-                    std::f32::consts::PI
-                } else {
-                    0.0
-                };
-                let diff = (target - view.yaw).sin().atan2((target - view.yaw).cos());
-                view.yaw += diff * (1.0 - (-7.45 * dt).exp());
-                next.rotation = Quat::from_rotation_y(view.yaw)
-                    * Quat::from_rotation_z(f.motion.direction.y.clamp(-1.0, 1.0).asin());
+                next.rotation = fish_orientation(f, &mut view.fish_roll, dt);
                 next.scale = Vec3::splat(size);
             }
             Actor::Jelly(i) => {
@@ -626,7 +647,8 @@ fn actors(
                     crystal.motion.pos.y,
                     crystal.magic.depth,
                 );
-                next.scale = Vec3::splat(if flying { 0.85 } else { 0.72 });
+                next.scale = Vec3::splat(if flying { 0.85 } else { 0.72 })
+                    * sim::passage::scale(&rendered.0.sabrina);
                 let orbit = t
                     * 0.9
                     * if preferences.reduced_motion {
@@ -734,7 +756,7 @@ fn effects(
     let resting = crystal.magic.state == sim::Spell::Resting;
     let burst = crystal.magic.state == sim::Spell::Burst;
     let charging = crystal.magic.state == sim::Spell::Charging;
-    let ready = s.cooldown <= 0.0 && !ui.screen.is_reading();
+    let ready = s.cooldown <= 0.0 && !ui.screen.is_reading() && !s.maneuver.passing();
     if flying {
         if !trail.flying {
             trail.points.fill(cp);
@@ -764,7 +786,13 @@ fn effects(
         let mut amount = 1.0;
         let mut next = *transform;
         match *effect {
-            Effect::Backdrop => {}
+            Effect::Backdrop => {
+                next.translation.z = if ui.screen.is_reading() {
+                    crate::presentation::READING_BACKDROP_Z
+                } else {
+                    -25.0
+                };
+            }
             Effect::Shaft(i) => {
                 show = preferences.quality > 0 && i < if preferences.quality == 1 { 4 } else { 6 };
                 next.rotation = Quat::from_rotation_z(
@@ -782,7 +810,11 @@ fn effects(
                 next.translation = Vec3::new(
                     ((t * speed + i as f32 * 7.13) % 54.0 - 27.0) * side,
                     8.0 + (i % 5) as f32 * 1.7 + 0.55 * (t * 0.14 + i as f32).sin(),
-                    -18.0 - (i % 3) as f32,
+                    if ui.screen.is_reading() {
+                        crate::presentation::READING_SILHOUETTES_Z
+                    } else {
+                        -18.0
+                    } - (i % 3) as f32,
                 );
                 let size = if i < 4 {
                     7.0 + i as f32 * 0.65
@@ -1054,6 +1086,7 @@ fn lighting(
             // Reading screens choreograph real reef occlusion instead.
             if ui.started
                 && reveal
+                && !rendered.0.sabrina.maneuver.passing()
                 && !ui.screen.is_reading()
                 && options.capture.as_deref() != Some("occlusion-solid")
             {
@@ -1097,10 +1130,7 @@ fn capture(
         return;
     }
     *elapsed += time.delta_secs();
-    if kind == "demo"
-        && !*taken
-        && let Some(directory) = &options.capture_frames
-    {
+    if !*taken && let Some(directory) = &options.capture_frames {
         *frame_capture_elapsed += time.delta_secs();
         if *frame_capture_elapsed >= 1.0 / 15.0 {
             *frame_capture_elapsed %= 1.0 / 15.0;
@@ -1113,6 +1143,15 @@ fn capture(
     }
     let deadline = if options.school || kind == "demo" || kind == "pose-stroke" {
         20.0
+    } else if kind == "pose-face-sing" && options.capture_frames.is_some() {
+        crate::assets::SONG_LOOP
+    } else if kind == "pose-idle" && options.capture_frames.is_some() {
+        // Include a full crystal orbit after the idle animation settles.
+        8.0
+    } else if ui.screen == Screen::Credits && options.capture_frames.is_some() {
+        crate::presentation::READING_LOOP + 0.5
+    } else if ui.screen == Screen::Credits {
+        crate::presentation::READING_STILL
     } else {
         4.0
     };
@@ -1167,7 +1206,9 @@ fn crystal_light(
     let crystal = &rendered.0.crystal;
     let charging = crystal.magic.state == sim::Spell::Charging;
     let burst = crystal.magic.state == sim::Spell::Burst;
-    let ready = rendered.0.sabrina.cooldown <= 0.0 && !ui.screen.is_reading();
+    let ready = rendered.0.sabrina.cooldown <= 0.0
+        && !ui.screen.is_reading()
+        && !rendered.0.sabrina.maneuver.passing();
     for (mut light, mut t) in &mut lights {
         let translation = Vec3::new(
             crystal.motion.pos.x,
@@ -1223,9 +1264,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn looping_fish_follow_the_path_through_both_vertical_turns() {
+        let mut fish = sim::FishEntity::default();
+        fish.appearance.birth = 1.0;
+        let mut roll = 0.0;
+        let mut last = Quat::IDENTITY;
+        for degree in 0..=360 {
+            let (y, x) = (degree as f32).to_radians().sin_cos();
+            fish.motion.direction = sim::v(x, y);
+            let rotation = fish_orientation(&fish, &mut roll, 1.0 / 60.0);
+            assert!((rotation * Vec3::X).distance(Vec3::new(x, y, 0.0)) < 1e-5);
+            assert!(last.angle_between(rotation) < 0.42);
+            if degree % 180 == 0 {
+                assert!((rotation * Vec3::Y).y > 0.999);
+            }
+            last = rotation;
+        }
+    }
+
+    #[test]
     fn reading_restores_fish_roots_and_flying_crystal_trails() {
         use crate::{
-            app::{Screen, Simulation},
+            app::Simulation,
             presentation::{Previous, prepare},
         };
 
@@ -1275,7 +1335,7 @@ mod tests {
                                 ActorVisual {
                                     model: None,
                                     variant: 0,
-                                    yaw: 1.2 + i as f32,
+                                    fish_roll: 1.2 + i as f32,
                                 },
                                 Transform::from_rotation(Quat::from_rotation_y(0.7)),
                                 Visibility::default(),
@@ -1300,7 +1360,7 @@ mod tests {
                     .map(|&entity| {
                         (
                             entity,
-                            app.world().get::<ActorVisual>(entity).unwrap().yaw,
+                            app.world().get::<ActorVisual>(entity).unwrap().fish_roll,
                             *app.world().get::<Transform>(entity).unwrap(),
                             *app.world().get::<Visibility>(entity).unwrap(),
                         )
@@ -1326,15 +1386,18 @@ mod tests {
                         }
                     }
                     assert_ne!(
-                        app.world().get::<ActorVisual>(fish[0]).unwrap().yaw,
+                        app.world().get::<ActorVisual>(fish[0]).unwrap().fish_roll,
                         saved_fish[0].1
                     );
                     assert!(!app.world().resource::<Trail>().flying);
                     app.world_mut().resource_mut::<SessionUi>().screen = Screen::Pause;
                     for _ in 0..3 {
                         app.update();
-                        for &(entity, yaw, transform, visibility) in &saved_fish {
-                            assert_eq!(app.world().get::<ActorVisual>(entity).unwrap().yaw, yaw);
+                        for &(entity, roll, transform, visibility) in &saved_fish {
+                            assert_eq!(
+                                app.world().get::<ActorVisual>(entity).unwrap().fish_roll,
+                                roll
+                            );
                             assert_eq!(*app.world().get::<Transform>(entity).unwrap(), transform);
                             assert_eq!(*app.world().get::<Visibility>(entity).unwrap(), visibility);
                         }
@@ -1352,7 +1415,7 @@ mod tests {
                 app.update();
                 assert_ne!(app.world().resource::<Trail>().points, saved_trail);
                 assert_ne!(
-                    app.world().get::<ActorVisual>(fish[0]).unwrap().yaw,
+                    app.world().get::<ActorVisual>(fish[0]).unwrap().fish_roll,
                     saved_fish[0].1
                 );
             }

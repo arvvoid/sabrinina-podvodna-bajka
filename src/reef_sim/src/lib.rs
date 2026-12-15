@@ -20,6 +20,8 @@ mod generated_contacts;
 pub mod jellyfish;
 
 pub mod magic;
+pub mod moves;
+pub mod passage;
 
 pub mod player;
 
@@ -41,6 +43,8 @@ pub fn step(world: &mut World, mut dt: f32, input: Input) -> Events {
     }
     dt = dt.min(1.0 / 30.0);
     player::timers(world, dt);
+    let mut input = input;
+    moves::advance(world, dt, &mut input);
     player::song(world, dt, input, &mut events);
     player::player_swimming(world, dt, input);
     encounters::population_and_visits(world, dt, &mut events);
@@ -54,7 +58,7 @@ pub fn step(world: &mut World, mut dt: f32, input: Input) -> Events {
 }
 
 /// Animate an isolated reading-screen aquarium, with fish on a separate plane.
-/// Fish retain schooling and mutual contacts but never react to Sabrina.
+/// Fish follow their own courses and pass through Sabrina and each other.
 pub fn step_reading(world: &mut World, dt: f32, movement: V2) {
     assert!(world.settings.aquarium);
     assert!(dt.is_finite() && dt > 0.0 && dt <= 1.0 / 30.0);
@@ -68,7 +72,6 @@ pub fn step_reading(world: &mut World, dt: f32, movement: V2) {
         },
     );
     fish::scenery_fish_swimming(world, dt);
-    contacts::scenery_fish_contacts(world);
 }
 
 #[cfg(test)]

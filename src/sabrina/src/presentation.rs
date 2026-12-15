@@ -24,25 +24,30 @@ pub struct ReadingPerformance {
 pub const READING_LOOP: f32 = 28.6;
 /// Shown frozen with reduced motion: the close-up pass.
 pub const READING_STILL: f32 = 11.5;
-// In front of the entire route, including the enlarged close pass, but behind the camera at z=36.
-const READING_FISH_DEPTH_OFFSET: f32 = 29.0;
+// The farthest reef vertices are at -31.2. Leave space behind the entire
+// swimmer, including her tail, before the distant silhouettes and opaque sea.
+pub const READING_BACKDROP_Z: f32 = -38.0;
+pub const READING_SILHOUETTES_Z: f32 = -30.0;
+
+fn apparent_scale(depth: f32) -> f32 {
+    (0.04 * depth).exp()
+}
 
 /// Timed waypoints for the credits/help swim, in seconds and stage units.
-/// The stage camera is fixed and orthographic; x/y are screen space and z
-/// only decides reef occlusion, with apparent size taken from `reading_pose`.
+/// The orthographic camera looks along -Z. Depth drives size, heading and occlusion.
 const READING_ROUTE: [(f32, [f32; 3]); 28] = [
     // Distant entrance: offscreen beyond 21:9, behind the right ruins, then wide across.
-    (0.0, [25.5, 11.3, -22.0]),
-    (1.0, [19.5, 11.6, -21.0]),
+    (0.0, [27.0, 11.3, -22.0]),
+    (1.0, [21.0, 11.6, -21.0]),
     (2.0, [13.5, 12.3, -20.5]),
     (3.2, [6.0, 13.3, -19.0]),
     (4.2, [0.0, 13.6, -16.5]),
-    (5.0, [-5.5, 12.6, -15.0]),
+    (5.0, [-5.5, 12.6, -16.5]),
     // Behind the left rock arch, out through its opening towards the viewer.
-    (5.8, [-10.0, 11.2, -20.0]),
-    (6.6, [-13.2, 9.2, -24.0]),
-    (7.4, [-12.6, 7.4, -23.5]),
-    (8.0, [-11.0, 6.8, -20.0]),
+    (5.8, [-10.0, 11.3, -22.2]),
+    (6.6, [-13.0, 9.3, -24.4]),
+    (7.4, [-13.1, 7.3, -22.2]),
+    (8.0, [-11.0, 6.8, -19.2]),
     (8.8, [-8.0, 6.3, -11.0]),
     (9.8, [-3.5, 5.6, -3.0]),
     // Sweep close to the viewer without lingering; rise to keep the enlarged tail in frame.
@@ -58,13 +63,13 @@ const READING_ROUTE: [(f32, [f32; 3]); 28] = [
     // Climb away and loop high behind the left reef.
     (17.0, [5.0, 10.6, -3.0]),
     (18.6, [-3.0, 12.8, -10.0]),
-    (20.2, [-10.5, 15.0, -14.0]),
-    (21.6, [-6.0, 16.8, -20.0]),
-    (23.0, [4.0, 15.8, -23.0]),
-    (24.2, [11.5, 13.2, -24.0]),
-    // Recede behind the right ruins; the loop closes offscreen.
-    (25.8, [15.5, 11.6, -25.0]),
-    (27.2, [21.0, 11.2, -24.0]),
+    (20.2, [-9.3, 14.7, -14.0]),
+    (21.6, [-5.7, 16.3, -18.0]),
+    (23.0, [3.8, 14.8, -20.4]),
+    (24.2, [10.7, 11.9, -21.6]),
+    // Cross behind the right column below the lintel, then turn offscreen.
+    (25.8, [17.4, 10.45, -22.8]),
+    (27.2, [23.2, 10.6, -23.7]),
 ];
 
 fn reading_key(index: isize) -> (f32, Vec3) {
@@ -95,9 +100,29 @@ pub fn reading_position(seconds: f32) -> Vec3 {
         + (u3 - u2) * h * m2
 }
 
-fn smoothstep(start: f32, end: f32, x: f32) -> f32 {
+pub(crate) fn smoothstep(start: f32, end: f32, x: f32) -> f32 {
     let t = ((x - start) / (end - start)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// The close pass uses four strokes in six seconds. Fit another fifteen
+/// strokes into the rest of the route so every pass starts on the same beat.
+pub fn credits_clip(seconds: f32, swim: &'static str) -> (&'static str, f32) {
+    let elapsed = (seconds - 10.0).rem_euclid(READING_LOOP);
+    if elapsed < 6.0 {
+        ("Greeting", elapsed / 6.0)
+    } else {
+        (
+            swim,
+            ((elapsed - 6.0) * 15.0 / (READING_LOOP - 6.0)).fract(),
+        )
+    }
+}
+
+/// Settle the banking and brighten Sabrina's expression as she meets the viewer.
+pub fn credits_greeting(seconds: f32) -> f32 {
+    let s = seconds.rem_euclid(READING_LOOP);
+    smoothstep(10.0, 10.95, s) * (1.0 - smoothstep(12.25, 13.2, s))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -109,27 +134,52 @@ pub struct ReadingPose {
     pub spin: f32,
     /// Extra turn of the face towards the viewer, mirrored by facing.
     pub face: f32,
+    /// Look along the swim path, including travel towards or away from the viewer.
+    heading: Quat,
     /// Roll into horizontal (x/z) turns.
     pub bank: f32,
+}
+
+impl ReadingPose {
+    pub fn credits_rotation(self, seconds: f32, yaw: f32, pitch: f32) -> Quat {
+        // Leave the path tangent for the greeting and pirouette. Apply the
+        // camera bias to steering alone so it cannot change the spin rate.
+        let s = seconds.rem_euclid(READING_LOOP);
+        let perform = smoothstep(9.7, 11.0, s) * (1.0 - smoothstep(15.6, 18.0, s));
+        let steering = yaw - self.spin;
+        let towards_viewer = yaw - (std::f32::consts::FRAC_PI_6 + self.face) * steering.cos();
+        let greeting = Quat::from_rotation_y(towards_viewer) * Quat::from_rotation_z(pitch);
+        let bank = self.bank * (1.0 - 0.8 * credits_greeting(seconds));
+        self.heading.slerp(greeting, perform) * Quat::from_rotation_x(bank)
+    }
+}
+
+fn reading_spin(seconds: f32) -> f32 {
+    let loops = seconds.div_euclid(READING_LOOP);
+    let phase = seconds.rem_euclid(READING_LOOP);
+    -std::f32::consts::TAU * (loops + smoothstep(13.6, 15.4, phase))
 }
 
 pub fn reading_pose(seconds: f32) -> ReadingPose {
     let position = reading_position(seconds);
     let s = seconds.rem_euclid(READING_LOOP);
-    let loops = seconds.div_euclid(READING_LOOP);
-    let velocity = |t: f32| (reading_position(t + 0.05) - reading_position(t - 0.05)) / 0.1;
+    // Average over most of a stroke so the shoulders lead into each bend.
+    let velocity = |t: f32| reading_position(t + 0.5) - reading_position(t - 0.5);
     let v = velocity(seconds);
     // A wide difference window keeps the roll smooth across C1 key joins.
     let a = (velocity(seconds + 0.75) - velocity(seconds - 0.75)) / 1.5;
-    let lateral = (v.x * a.z - v.z * a.x) / Vec2::new(v.x, v.z).length().max(0.3);
+    let horizontal = v.x.hypot(v.z);
+    let lateral = (v.x * a.z - v.z * a.x) / horizontal.max(0.3);
     ReadingPose {
         position,
-        scale: (0.04 * position.z).exp(),
-        spin: -std::f32::consts::TAU * (loops + smoothstep(13.6, 15.4, s)),
+        scale: apparent_scale(position.z),
+        heading: Quat::from_rotation_y((-v.z).atan2(v.x))
+            * Quat::from_rotation_z(v.y.atan2(horizontal)),
+        spin: reading_spin(seconds),
         face: std::f32::consts::FRAC_PI_6
             * smoothstep(10.0, 11.0, s)
             * (1.0 - smoothstep(12.5, 13.25, s)),
-        bank: (0.4 * lateral).atan().clamp(-0.45, 0.45),
+        bank: 0.45 * (0.24 * lateral).tanh(),
     }
 }
 
@@ -176,7 +226,7 @@ impl ReadingPerformance {
                 let steering = 1.0 - smoothstep(12.9, 13.25, phase) + smoothstep(14.6, 16.4, phase);
                 self.yaw += (world.sabrina.swimming.yaw - self.yaw) * steering;
                 world.sabrina.motion.pos = sim::v(next.x, next.y);
-                world.sabrina.swimming.yaw = self.yaw + reading_pose(world.session.time).spin;
+                world.sabrina.swimming.yaw = self.yaw + reading_spin(world.session.time);
             }
         }
         if let Some(previous) = &self.previous {
@@ -184,9 +234,16 @@ impl ReadingPerformance {
         } else {
             rendered.clone_from(world);
         }
-        // Offset only the presented copy so fish effects share the layer, without accumulation.
-        for fish in &mut rendered.fish {
-            fish.appearance.depth += READING_FISH_DEPTH_OFFSET;
+        // Place the school between the ruins and the greeting. Project the
+        // presented copy only, so size, speed and attached effects agree in depth.
+        let center = sim::v(0.0, 9.2);
+        for fish in rendered.fish.iter_mut().filter(|fish| fish.life.active) {
+            let drift = 0.45 * (0.34 * fish.swimming.phase).sin();
+            let depth = 3.0 * fish.appearance.depth - 2.4 + drift;
+            let scale = apparent_scale(depth);
+            fish.appearance.depth = depth;
+            fish.appearance.size *= scale;
+            fish.motion.pos = center + (fish.motion.pos - center) * scale;
         }
     }
 
@@ -237,6 +294,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn credits_greeting_joins_the_swim_beat_on_every_pass() {
+        for pass in 0..3 {
+            let time = pass as f32 * READING_LOOP;
+            let (clip, phase) = credits_clip(time + READING_STILL, "Swim");
+            assert_eq!(clip, "Greeting");
+            assert!((phase - 0.25).abs() < 0.001);
+            assert_eq!(credits_greeting(time + READING_STILL), 1.0);
+            assert_eq!(credits_clip(time + 14.5, "Turn_Left").0, "Greeting");
+            assert_eq!(credits_clip(time + 16.5, "Turn_Left").0, "Turn_Left");
+            let beat = |t| {
+                let (clip, phase) = credits_clip(t, "Swim");
+                if clip == "Greeting" {
+                    (4.0 * phase).fract()
+                } else {
+                    phase
+                }
+            };
+            for join in [0.0, 10.0, 16.0] {
+                let t = time + join;
+                let step = (beat(t + 0.01) - beat(t - 0.01)).rem_euclid(1.0);
+                assert!((0.012..0.014).contains(&step));
+            }
+        }
+    }
+
+    #[test]
     fn reading_route_is_smooth_closed_and_follows_the_choreography() {
         let mut previous = reading_position(-1.0 / 60.0);
         let mut max_speed: f32 = 0.0;
@@ -279,6 +362,8 @@ mod tests {
         assert!(seam.abs() < 1e-4);
         // Wide return arc behind the reef, then recede behind the right ruins.
         assert!(reading_position(21.6).y > 16.0 && reading_position(23.0).z < -20.0);
+        let exit = reading_position(25.4);
+        assert!(exit.x > 15.0 && (10.0..11.2).contains(&exit.y) && exit.z < -20.0);
         assert!(reading_position(28.0).x > 22.0);
         // Position and velocity remain continuous at every timed key, including the seam.
         for &(t, _) in &READING_ROUTE {
@@ -367,24 +452,53 @@ mod tests {
     }
 
     #[test]
-    fn reading_fish_stay_in_front_for_two_loops_without_depth_drift() {
+    fn reading_depth_and_heading_stay_continuous_for_two_loops() {
         let preferences = crate::settings::Preferences::default();
         let mut rendered = sim::World::default();
         let mut performance = ReadingPerformance::default();
+        let mut previous: Option<Quat> = None;
         for _ in 0..(READING_LOOP * 120.0).ceil() as usize {
             performance.present(&mut rendered, 1.0 / 60.0, &preferences);
-            let pose = reading_pose(rendered.session.time);
-            for fish in rendered.fish.iter().filter(|f| f.life.active) {
-                assert!((27.3..29.6).contains(&fish.appearance.depth));
-                assert!(fish.appearance.depth - pose.position.z > 10.0);
+            let time = rendered.session.time;
+            let phase = time.rem_euclid(READING_LOOP);
+            let pose = reading_pose(time);
+            // Bound the entire mesh, including the fluke, not just its origin.
+            let radius = 5.0 * pose.scale;
+            assert!(pose.position.z - radius > READING_SILHOUETTES_Z);
+            assert!(pose.position.z + radius < 36.0);
+            let swim = &rendered.sabrina.swimming;
+            let rotation = pose.credits_rotation(time, swim.yaw, swim.pitch);
+            if let Some(last) = previous {
+                let turn = last.angle_between(rotation);
+                assert!(turn < 0.15, "abrupt heading change at {time}: {turn}");
             }
-            for fish in &performance.world.as_ref().unwrap().fish {
+            previous = Some(rotation);
+            let source = performance.world.as_ref().unwrap();
+            for (fish, original) in rendered.fish.iter().zip(&source.fish) {
+                if !fish.life.active {
+                    continue;
+                }
+                let z = fish.appearance.depth;
+                assert!((-8.0..0.0).contains(&z));
                 assert!(
-                    fish.appearance.depth < 1.0,
-                    "offset must only affect presentation"
+                    (fish.appearance.size - original.appearance.size * apparent_scale(z)).abs()
+                        < 1e-5
                 );
+                assert!((-1.7..0.61).contains(&original.appearance.depth));
+                if (10.5..=14.5).contains(&phase) {
+                    assert!(
+                        z + 1.0 < pose.position.z - radius,
+                        "fish over greeting at {time}"
+                    );
+                } else if (21.0..=27.0).contains(&phase) {
+                    assert!(
+                        z - 1.0 > pose.position.z + radius,
+                        "fish behind exit at {time}"
+                    );
+                }
             }
         }
+        const { assert!(READING_BACKDROP_Z < READING_SILHOUETTES_Z - 2.0) };
     }
 
     #[test]
@@ -403,6 +517,7 @@ mod tests {
             performance.present(&mut rendered, 0.1, &preferences);
         }
         assert_eq!(rendered.session.time, READING_STILL);
+        assert!(fish_depth < reading_position(READING_STILL).z);
         assert_eq!(rendered.sabrina.motion.pos, position);
         assert_eq!(rendered.fish[0].motion.pos, fish);
         assert_eq!(rendered.fish[0].appearance.depth, fish_depth);

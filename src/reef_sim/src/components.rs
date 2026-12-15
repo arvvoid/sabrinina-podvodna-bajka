@@ -142,11 +142,13 @@ component!(FishAppearance {
 });
 component!(FishSwimming {
     phase: f32 = 0.0,
+    cadence: f32 = 0.65,
+    base_step: f32 = 2.0,
+    surge: f32 = 0.0,
     turn_in: f32 = 0.0,
     cruise_heading: f32 = 0.0,
     speed: f32 = 1.0,
-    tail_phase: f32 = 0.0,
-    avoidance: V2 = v(0.0, 0.0)
+    tail_phase: f32 = 0.0
 });
 component!(WaterContact {
     impulse: V2 = v(0.0, 0.0),
@@ -162,7 +164,6 @@ component!(FishRescue {
     wave_flow: f32 = 0.0,
     song_escort: f32 = 0.0,
     song_risk_cycle: i32 = -1,
-    song_rescued_cycle: i32 = -1,
     wave_escape: f32 = 0.0
 });
 component!(FishLife {
@@ -173,6 +174,7 @@ component!(JellyBehaviour {
     state: JellyState = JellyState::Hidden,
     time: f32 = 0.0,
     turn_in: f32 = 0.0,
+    current_seed: u32 = 0,
     eat_wait: f32 = 0.0,
     phase: f32 = 0.0,
     eaten: i32 = 0,
@@ -264,6 +266,7 @@ component!(SabrinaEntity {
         ..Motion::default()
     },
     vitality: Health = Health::default(),
+    maneuver: crate::moves::Maneuver = crate::moves::Maneuver::default(),
     swimming: Swimming = Swimming::default(),
     song: Song = Song::default(),
     wave: WaterWave = WaterWave::default(),
@@ -329,6 +332,8 @@ pub enum ScoreFeedback {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Input {
+    pub tap: V2,
+    pub trick: Option<crate::moves::Trick>,
     pub movement: V2,
     pub cast: bool,
     pub toggle_song: bool,

@@ -3,7 +3,7 @@
 //! Shared glTF resources, per-actor rigs and presentation-only pose corrections.
 use crate::{
     app::{Options, Screen, SessionUi, Simulation, begin},
-    presentation::Presentation,
+    presentation::{Presentation, credits_greeting, smoothstep},
     settings::Preferences,
 };
 use bevy::{
@@ -29,7 +29,7 @@ pub enum Actor {
 pub struct ActorVisual {
     pub model: Option<Entity>,
     pub variant: usize,
-    pub yaw: f32,
+    pub fish_roll: f32,
 }
 
 #[derive(Component, Clone)]
@@ -66,6 +66,16 @@ pub struct Palm;
 
 #[derive(Component)]
 struct FacialRig;
+
+// Apply corrections in parent-before-child order.
+const CORRECTED_BONES: [&str; 6] = [
+    "Tail_1",
+    "Tail_2",
+    "Neck",
+    "Head",
+    "UpperArm_L",
+    "UpperArm_R",
+];
 
 #[derive(Component)]
 pub struct CorrectBone {
@@ -283,7 +293,7 @@ pub(crate) fn finish_load(
                 ActorVisual {
                     model: None,
                     variant: usize::MAX,
-                    yaw: 0.0,
+                    fish_roll: 0.0,
                 },
                 Transform::default(),
                 Visibility::default(),
@@ -352,9 +362,19 @@ pub(crate) fn finish_load(
             f.life.active = false;
         }
         if let Some(k) = &options.capture {
-            if k == "pose-idle" {
+            if k == "pose-idle" || k.starts_with("pose-face") {
                 simulation.0.sabrina.motion.velocity = reef_sim::v(0.0, 0.0);
                 simulation.0.sabrina.swimming.pitch = 0.65;
+            }
+            if k.starts_with("pose-face-sing") {
+                // Pick the open vowel at the same camera angle as pose-face.
+                simulation.0.sabrina.song.active = true;
+                simulation.0.sabrina.song.strength = 1.0;
+                simulation.0.session.time = if options.capture_frames.is_some() {
+                    0.0
+                } else {
+                    0.34
+                };
             }
             if k.contains("dive") {
                 simulation.0.sabrina.swimming.pitch = -1.1;
@@ -663,31 +683,22 @@ fn rig_ready(
         if spec.actor == Actor::Sabrina
             && let Ok(name) = names.get(entity)
         {
-            if name.starts_with("Hair_") {
-                let rotation = relative_rotation(entity, event.entity, &transforms, &parents);
-                if let Ok(transform) = transforms.get(entity) {
-                    if let Some(bone) =
-                        crate::hair::HairBone::new(name, transform.rotation, rotation)
-                    {
-                        commands.entity(entity).insert(bone);
-                    } else {
-                        warn!("Unrecognized Sabrina hair joint: {name}");
-                    }
+            if matches!(name.as_str(), "Spine" | "Chest" | "Neck" | "Head") {
+                commands.entity(entity).insert(crate::hair::HairGuide);
+            }
+            if name.starts_with("Hair_")
+                && let Ok(transform) = transforms.get(entity)
+            {
+                if let Some(bone) = crate::hair::HairBone::new(name, transform.rotation) {
+                    commands.entity(entity).insert(bone);
+                } else {
+                    warn!("Unrecognized Sabrina hair joint: {name}");
                 }
             }
             if name.as_str() == "Hand_R" {
                 commands.entity(entity).insert(Palm);
             }
-            if [
-                "Tail_1",
-                "Tail_2",
-                "Neck",
-                "Head",
-                "UpperArm_L",
-                "UpperArm_R",
-            ]
-            .contains(&name.as_str())
-            {
+            if CORRECTED_BONES.contains(&name.as_str()) {
                 let rot = relative_rotation(entity, event.entity, &transforms, &parents);
                 commands.entity(entity).insert(CorrectBone {
                     root: event.entity,
@@ -816,11 +827,13 @@ fn animate(
                     "Throw",
                     "Dive",
                 ];
-                (
-                    names[reef_sim::sabrina_pose(s) as usize],
-                    Some(reef_sim::sabrina_pose_phase(s)),
-                    1.0,
-                )
+                let clip = names[reef_sim::sabrina_pose(s) as usize];
+                let (clip, phase) = if ui.screen == Screen::Credits && !preferences.reduced_motion {
+                    crate::presentation::credits_clip(rendered.0.session.time, clip)
+                } else {
+                    (clip, reef_sim::sabrina_pose_phase(s))
+                };
+                (clip, Some(phase), 1.0)
             }
             Actor::Fish(i) => {
                 let f = &rendered.0.fish[i];
@@ -912,6 +925,7 @@ fn restore_bones(mut bones: Query<(&mut Transform, &mut CorrectBone)>) {
 }
 
 pub(crate) fn correct_bones(
+    ui: Res<SessionUi>,
     rendered: Res<Presentation>,
     preferences: Res<Preferences>,
     mut set: ParamSet<(Query<&Transform>, Query<&mut Transform>)>,
@@ -928,29 +942,36 @@ pub(crate) fn correct_bones(
     } else {
         1.0
     };
-    let gaze = (-s.swimming.pitch * 0.55).clamp(-0.65, 0.06)
+    // Keep the resting gaze just above the horizon. The local Y axis
+    // follows the neck, so the turn mirrors smoothly as she changes sides.
+    let note = s.song.strength * motion;
+    let portrait = rest.max(note);
+    // The wave leans to one side. Bring the face back toward the viewer
+    // during the greeting, releasing the correction before the pirouette.
+    let greeting = if ui.screen == Screen::Credits && !preferences.reduced_motion {
+        credits_greeting(time)
+    } else {
+        0.0
+    };
+    let turn = -0.255 * portrait * s.swimming.yaw.cos() - 0.24 * greeting;
+    let gaze = 0.122 * portrait
+        + 0.155 * greeting
+        + (-s.swimming.pitch * 0.55).clamp(-0.65, 0.06)
         + motion * (0.018 * (time * 0.87).sin() + 0.009 * (time * 1.71).sin());
-    // Parent corrections are applied before child corrections, and restored before
-    // the next animation evaluation, including joints with optimized-out tracks.
-    for name in [
-        "Tail_1",
-        "Tail_2",
-        "Neck",
-        "Head",
-        "UpperArm_L",
-        "UpperArm_R",
-    ] {
+    // Restore these before the next animation evaluation, even on joints
+    // whose animation tracks were optimized out.
+    for name in CORRECTED_BONES {
         for (e, mut bone) in &mut bones {
             if bone.name != name {
                 continue;
             }
-            let (cast_axis, cast_angle) = reef_sim::sabrina_cast_rotation(s);
+            let (arm_axis, arm_angle) = reef_sim::arm_rotation(s, name == "UpperArm_L");
             let angle = match name {
-                "Tail_1" => 0.30 * rest,
-                "Tail_2" => 0.10 * rest,
+                "Tail_1" => 0.30 * rest + s.maneuver.tail_bend(0),
+                "Tail_2" => 0.10 * rest + s.maneuver.tail_bend(1),
                 "Neck" => gaze * 0.35,
                 "Head" => gaze * 0.65,
-                "UpperArm_L" | "UpperArm_R" => cast_angle,
+                "UpperArm_L" | "UpperArm_R" => arm_angle,
                 _ => 0.0,
             };
             let axis = if name.starts_with("Tail") {
@@ -958,7 +979,7 @@ pub(crate) fn correct_bones(
             } else {
                 relative_rotation(e, bone.root, &set.p0(), &parents).inverse()
                     * if name.starts_with("UpperArm") {
-                        Vec3::from_array(cast_axis)
+                        Vec3::from_array(arm_axis)
                     } else {
                         Vec3::Z
                     }
@@ -966,37 +987,185 @@ pub(crate) fn correct_bones(
             if let Ok(mut t) = set.p1().get_mut(e) {
                 bone.original = Some(t.rotation);
                 t.rotation *= Quat::from_axis_angle(axis.normalize_or_zero(), angle);
+                if matches!(name, "Neck" | "Head") {
+                    let share = if name == "Head" { 0.65 } else { 0.35 };
+                    t.rotation *= Quat::from_rotation_y(turn * share);
+                }
             }
         }
     }
 }
 
 fn facial_expression(
+    ui: Res<SessionUi>,
     rendered: Res<Presentation>,
+    options: Res<Options>,
+    channels: Query<(&crate::audio::Channel, &AudioSink)>,
+    mut onset: Local<Option<f32>>,
+    mut held: Local<f32>,
     mut faces: Query<&mut MorphWeights, With<FacialRig>>,
 ) {
-    let time = rendered.0.session.time;
-    // Unequal intervals and a quick closing/slower opening feel less mechanical.
+    let world = &rendered.0;
+    let time = world.session.time;
+    // Follow the audio playhead in gameplay. Without a sink, measure time
+    // from song onset. Captures use the presentation clock directly.
+    if world.sabrina.song.strength <= 0.01 {
+        *onset = None;
+    }
+    let mut phrase = time;
+    if world.sabrina.song.strength > 0.01 && options.capture.is_none() {
+        let start = *onset.get_or_insert(time);
+        if !ui.paused() {
+            *held = channels
+                .iter()
+                .find(|(kind, _)| **kind == crate::audio::Channel::Song)
+                .map_or(time - start, |(_, sink)| sink.position().as_secs_f32());
+        }
+        phrase = *held;
+    }
+    let expression = expression_weights(world, ui.screen, phrase);
+    for mut face in &mut faces {
+        let weights = face.weights_mut();
+        if weights.len() == expression.len() {
+            weights.copy_from_slice(&expression);
+        }
+    }
+}
+
+// Key the open vowels and breaths to the note changes in siren_song.ogg.
+// The second channel lifts the corners a little ahead of a wider vowel.
+pub(crate) const SONG_LOOP: f32 = 5.375125;
+
+fn song_pose(seconds: f32) -> (f32, f32) {
+    const KEYS: &[(f32, f32, f32)] = &[
+        (0.0, 0.04, 0.08),
+        (0.15, 0.44, 0.12),
+        (0.34, 0.76, 0.04),
+        (0.62, 0.65, 0.06),
+        (0.79, 0.29, 0.16),
+        (0.94, 0.57, 0.09),
+        (1.05, 0.24, 0.13),
+        (1.24, 0.77, 0.03),
+        (1.54, 0.50, 0.08),
+        (1.72, 0.68, 0.06),
+        (2.02, 0.58, 0.09),
+        (2.16, 0.18, 0.17),
+        (2.32, 0.61, 0.07),
+        (2.49, 0.34, 0.14),
+        (2.60, 0.56, 0.09),
+        (2.74, 0.31, 0.12),
+        (2.92, 0.71, 0.04),
+        (3.08, 0.55, 0.09),
+        (3.22, 0.73, 0.05),
+        (3.43, 0.63, 0.08),
+        (3.59, 0.43, 0.13),
+        (3.84, 0.57, 0.07),
+        (4.22, 0.31, 0.10),
+        (4.69, 0.06, 0.17),
+        (5.14, 0.0, 0.12),
+        (SONG_LOOP, 0.04, 0.08),
+    ];
+    let phase = seconds.rem_euclid(SONG_LOOP);
+    let next = KEYS
+        .partition_point(|key| key.0 <= phase)
+        .min(KEYS.len() - 1);
+    let (a, open, corners) = KEYS[next - 1];
+    let (b, end_open, end_corners) = KEYS[next];
+    let t = smoothstep(a, b, phase);
+    (open.lerp(end_open, t), corners.lerp(end_corners, t))
+}
+
+/// Shape key order on Sabrina_Surface. Use presentation time so pause and
+/// reduced-motion reading hold the same expression as the rest of the pose.
+fn expression_weights(world: &reef_sim::World, screen: Screen, phrase: f32) -> [f32; 4] {
+    let time = world.session.time;
+    let sabrina = &world.sabrina;
+    // Quick close, a moment with lids together, then a slower opening.
     let cycle = time.rem_euclid(11.3);
     let blink = [2.8, 7.7, 8.05]
         .into_iter()
         .map(|start| {
             let t = cycle - start;
-            if (0.0..0.08).contains(&t) {
-                t / 0.08
-            } else if (0.08..0.22).contains(&t) {
-                1.0 - (t - 0.08) / 0.14
-            } else {
-                0.0
-            }
+            smoothstep(0.0, 0.075, t) * (1.0 - smoothstep(0.11, 0.255, t))
         })
         .fold(0.0_f32, f32::max);
-    let sing = rendered.0.sabrina.song.strength * (0.45 + 0.2 * (time * 4.7).sin());
-    for mut face in &mut faces {
-        let weights = face.weights_mut();
-        if weights.len() == 3 {
-            weights.copy_from_slice(&[blink, 0.35 + 0.1 * (time * 0.63).sin(), sing]);
+
+    // Both reading pages share the expression, even without the credits wave.
+    let (notice, greeting) = if screen.is_reading() {
+        (credits_greeting(time + 0.58), credits_greeting(time))
+    } else {
+        (0.0, 0.0)
+    };
+    let cast = smoothstep(0.65, 1.1, sabrina.throw_time)
+        * (1.0 - smoothstep(1.1, 1.6, sabrina.throw_time));
+    let wince = smoothstep(0.45, 0.78, sabrina.vitality.hurt_flash);
+    let song = sabrina.song.strength * (1.0 - wince);
+    let (opening, corners) = song_pose(phrase);
+    // Let the lips stay together on the idle smile. Delay the small jaw
+    // opening until the cheeks have lifted, then blend into any sung vowel.
+    let greeting_jaw = 0.165 * smoothstep(0.25, 1.0, greeting) * (1.0 - wince);
+    let jaw = greeting_jaw.lerp(opening, song);
+    let rest = 0.25 + 0.07 * (time * 0.63).sin() + 0.64 * greeting;
+    let smile = rest.lerp(corners, song) * (1.0 - wince);
+    let lift = (notice * (0.82 - 0.52 * greeting)).max(0.7 * cast);
+    let lids = blink.max(0.83 * wince);
+    [lids, smile, jaw, lift * (1.0 - lids)]
+}
+
+#[cfg(test)]
+mod expression_tests {
+    use super::*;
+
+    #[test]
+    fn greeting_leads_with_the_eyes_then_smiles_at_the_viewer() {
+        let mut world = reef_sim::World::default();
+        world.session.time = 10.37;
+        let approach = expression_weights(&world, Screen::Credits, world.session.time);
+        world.session.time = crate::presentation::READING_STILL;
+        let greeting = expression_weights(&world, Screen::Credits, world.session.time);
+        assert!(approach[3] > greeting[3]);
+        assert!(approach[2] < greeting[2] && (0.15..0.18).contains(&greeting[2]));
+        assert_eq!(
+            expression_weights(&world, Screen::Playing, world.session.time)[2],
+            0.0
+        );
+        assert!(greeting[1] > 0.8 && greeting[1] > approach[1]);
+        assert_eq!(
+            greeting,
+            expression_weights(&world, Screen::Help, world.session.time)
+        );
+        assert!(expression_weights(&world, Screen::Playing, world.session.time)[1] < 0.4);
+    }
+
+    #[test]
+    fn song_releases_the_jaw_between_phrases() {
+        assert_eq!(song_pose(0.0), song_pose(SONG_LOOP));
+        assert!(song_pose(5.14).0 < 0.01);
+        let mut previous = song_pose(0.0);
+        for frame in 1..=660 {
+            let pose = song_pose(frame as f32 / 60.0);
+            assert!((0.0..=0.78).contains(&pose.0));
+            assert!((pose.0 - previous.0).abs() < 0.09);
+            previous = pose;
         }
+    }
+
+    #[test]
+    fn singing_relaxes_the_smile_and_blinks_close_fully() {
+        let mut world = reef_sim::World::default();
+        world.sabrina.song.strength = 1.0;
+        world.session.time = 0.34; // First open vowel in song_pose.
+        let [_, _, peak, lift] = expression_weights(&world, Screen::Playing, world.session.time);
+        assert!(peak > 0.7 && peak < 0.8);
+        assert_eq!(lift, 0.0);
+        world.session.time = 2.89;
+        let [blink, smile, sing, lift] =
+            expression_weights(&world, Screen::Playing, world.session.time);
+        assert_eq!((blink, lift), (1.0, 0.0));
+        assert!(smile < 0.1 && sing > 0.5);
+        world.session.time = 3.1;
+        let [blink, _, _, lift] = expression_weights(&world, Screen::Playing, world.session.time);
+        assert_eq!((blink, lift), (0.0, 0.0));
     }
 }
 

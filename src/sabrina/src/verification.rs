@@ -1160,13 +1160,18 @@ fn check_pose(
         println!("BEVY CHECK OK: ready orbiting crystal has particles");
     }
     if check.frame == 330 {
+        assert_eq!(hair.len(), 2);
         check.idle_hair_time = hair.iter().next().unwrap().1.extension.settings.x;
+        assert!(
+            hair.iter()
+                .all(|(_, material)| material.extension.settings.x == check.idle_hair_time)
+        );
         check.idle_hair = named_transforms
             .iter()
-            .filter(|(_, name, _)| name.starts_with("Hair_") && name.ends_with("_3"))
+            .filter(|(_, name, _)| name.starts_with("Hair_0_"))
             .map(|(entity, _, transform)| (entity, transform.rotation))
             .collect();
-        assert_eq!(check.idle_hair.len(), crate::hair::HAIR_CHAINS);
+        assert_eq!(check.idle_hair.len(), crate::hair::HAIR_SEGMENTS);
         let mut translucent = 0;
         for (name, handle) in &surfaces {
             let material = materials.get(&handle.0).unwrap();
@@ -1186,8 +1191,12 @@ fn check_pose(
             let (_, _, after) = named_transforms.get(*entity).unwrap();
             before.angle_between(after.rotation) > 0.0001
         }));
-        assert!(hair.iter().next().unwrap().1.extension.settings.x > check.idle_hair_time);
-        println!("BEVY CHECK OK: all five hair chains move independently with simulation time");
+        assert_eq!(hair.len(), 2);
+        assert!(
+            hair.iter()
+                .all(|(_, material)| material.extension.settings.x > check.idle_hair_time)
+        );
+        println!("BEVY CHECK OK: all ten braid joints follow the current in simulation time");
     }
     if check.frame == 100 {
         let palm = palms.single().unwrap().transform_point(Vec3::new(
@@ -1208,32 +1217,40 @@ fn check_pose(
         println!("BEVY CHECK OK: crystal follows the animated palm");
     }
     if check.frame == 206 {
-        assert_eq!(hair.len(), 1);
-        let material = hair.iter().next().unwrap().1;
-        assert_eq!(material.base.alpha_mode, AlphaMode::Opaque);
-        assert_eq!(material.base.anisotropy_strength, 0.35);
-        assert!(material.base.normal_map_texture.is_some());
-        assert_eq!(
-            material.extension.settings.y,
-            if preferences.reduced_motion {
-                0.25
+        assert_eq!(hair.len(), 2);
+        let mut opaque = 0;
+        check.paused_hair_shader = hair.iter().next().unwrap().1.extension.settings;
+        for (_, material) in hair.iter() {
+            if material.base.alpha_mode == AlphaMode::Opaque {
+                opaque += 1;
+                assert!(material.base.normal_map_texture.is_some());
             } else {
-                1.0
+                assert_eq!(material.base.alpha_mode, AlphaMode::Blend);
+                assert!(material.base.double_sided);
             }
-        );
-        check.paused_hair_shader = material.extension.settings;
+            assert_eq!(material.base.anisotropy_strength, 0.35);
+            assert!(material.base.base_color_texture.is_some());
+            assert_eq!(
+                material.extension.settings.y,
+                if preferences.reduced_motion {
+                    0.25
+                } else {
+                    1.0
+                }
+            );
+            assert_eq!(material.extension.settings, check.paused_hair_shader);
+        }
+        assert_eq!(opaque, 1);
         check.paused_pose = bones.iter().map(|(e, t)| (e, *t)).collect();
         check.paused_face = faces.single().unwrap().weights().to_vec();
-        assert_eq!(check.paused_face.len(), 3);
+        assert_eq!(check.paused_face.len(), 4);
     }
     if check.frame == 230 {
-        assert_eq!(
-            hair.iter().next().unwrap().1.extension.settings,
-            check.paused_hair_shader
-        );
-        println!(
-            "BEVY CHECK OK: one opaque hair material freezes with simulation time during pause"
-        );
+        assert_eq!(hair.len(), 2);
+        for (_, material) in hair.iter() {
+            assert_eq!(material.extension.settings, check.paused_hair_shader);
+        }
+        println!("BEVY CHECK OK: the braid and fine strands freeze together during pause");
         for (entity, before) in &check.paused_pose {
             let (_, after) = bones.get(*entity).unwrap();
             assert!(before.translation.distance(after.translation) < 0.00001);

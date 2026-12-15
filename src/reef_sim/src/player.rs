@@ -110,7 +110,11 @@ pub fn player_swimming(world: &mut World, dt: f32, mut input: Input) {
     if input.movement.length() > 1.0 {
         input.movement = input.movement.unit()
     }
-    let effort = input.movement.length();
+    let effort = if sabrina.maneuver.kind != moves::SwimMove::Free {
+        1.0
+    } else {
+        input.movement.length()
+    };
     sabrina.swimming.phase += dt
         * (1.9634954 + effort * 2.3998277)
         * if world.settings.reduced_motion {
@@ -125,23 +129,25 @@ pub fn player_swimming(world: &mut World, dt: f32, mut input: Input) {
             -1.2
         })
     .clamp(0.0, 1.0);
+    if passage::swim(sabrina) {
+        return;
+    }
     let normal = v(-input.movement.y, input.movement.x);
     let desired = if sabrina.vitality.stunned > 0.0 {
         v(0.0, 0.0)
     } else {
         input.movement * (7.2 - sabrina.song.strength * 1.6)
+            + sabrina.maneuver.boost()
             + normal * (sabrina.swimming.phase.cos() * 1.2 * effort)
     };
     sabrina.motion.velocity =
         sabrina.motion.velocity + (desired - sabrina.motion.velocity) * (dt * 9.0).min(1.0);
     sabrina.motion.pos = bounds(sabrina.motion.pos + sabrina.motion.velocity * dt);
     sabrina.motion.pos.y = sabrina.motion.pos.y.max(3.2);
-    if sabrina.motion.velocity.x.abs() > 0.25 {
-        sabrina.swimming.facing = if sabrina.motion.velocity.x < 0.0 {
-            -1.0
-        } else {
-            1.0
-        }
+    // A vertical stroke adds sideways sway to velocity. Only deliberate
+    // horizontal steering should turn Sabrina around during a dive.
+    if input.movement.x.abs() > 0.04 && sabrina.vitality.stunned <= 0.0 {
+        sabrina.swimming.facing = input.movement.x.signum();
     }
     let mut moving = ((sabrina.motion.velocity.length() - 0.3) / 3.5).clamp(0.0, 1.0);
     let mut heading = sabrina
@@ -149,6 +155,9 @@ pub fn player_swimming(world: &mut World, dt: f32, mut input: Input) {
         .velocity
         .y
         .atan2(sabrina.motion.velocity.x.abs().max(0.15));
+    // The rest pose already lifts the ribs by 35 degrees. Limit ascent
+    // before the torso tips backwards, while preserving spell aim.
+    heading = heading.min(0.66);
     if world.crystal.magic.state == Spell::Charging
         && let Some(target) = target
     {
@@ -183,6 +192,9 @@ pub enum SabrinaPose {
 }
 
 pub fn sabrina_pose(sabrina: &SabrinaEntity) -> SabrinaPose {
+    if sabrina.maneuver.passing() {
+        return SabrinaPose::Swim;
+    }
     if sabrina.vitality.hurt_flash > 0.0 || sabrina.vitality.stunned > 0.0 {
         return SabrinaPose::Hurt;
     }
@@ -200,6 +212,12 @@ pub fn sabrina_pose(sabrina: &SabrinaEntity) -> SabrinaPose {
     // accidentally enter the forward-reaching dive pose.
     if effort > 0.12 && sabrina.swimming.pitch < -0.3 && sabrina.motion.velocity.y < -0.5 {
         return SabrinaPose::Dive;
+    }
+    if matches!(
+        sabrina.maneuver.kind,
+        moves::SwimMove::Pirouette | moves::SwimMove::Backflip | moves::SwimMove::Corkscrew(_)
+    ) {
+        return SabrinaPose::Swim;
     }
     if sabrina.swimming.yaw.sin().abs() > 0.4 && effort > 0.15 {
         return if sabrina.swimming.facing < 0.0 {
@@ -234,7 +252,50 @@ pub fn sabrina_pose_phase(sabrina: &SabrinaEntity) -> f32 {
 pub fn sabrina_visual_yaw(sabrina: &SabrinaEntity) -> f32 {
     let yaw = sabrina.swimming.yaw;
     // Cosine mirrors the camera-facing bias continuously instead of flipping it.
-    yaw - std::f32::consts::FRAC_PI_6 * yaw.cos()
+    let normal = yaw - std::f32::consts::FRAC_PI_6 * yaw.cos();
+    passage::yaw(sabrina, normal) - sabrina.maneuver.spin()
+}
+
+pub fn visual_pitch(s: &SabrinaEntity) -> f32 {
+    s.swimming.pitch + s.maneuver.flip()
+}
+
+/// Open the arms around the tilted torso during the turn. Use the same
+/// model-space rotation for the skin and the contact samples.
+pub fn arm_rotation(s: &SabrinaEntity, left: bool) -> ([f32; 3], f32) {
+    if matches!(
+        s.maneuver.kind,
+        moves::SwimMove::Pirouette | moves::SwimMove::Backflip | moves::SwimMove::Corkscrew(_)
+    ) && sabrina_pose(s) == SabrinaPose::Swim
+    {
+        let tilt = 35.0_f32.to_radians();
+        let sweep = (std::f32::consts::PI * s.maneuver.progress).sin().powi(2);
+        let reach: f32 = match s.maneuver.kind {
+            moves::SwimMove::Backflip => {
+                if left {
+                    16.0
+                } else {
+                    -16.0
+                }
+            }
+            moves::SwimMove::Corkscrew(_) => {
+                if left {
+                    -10.0
+                } else {
+                    10.0
+                }
+            }
+            _ => {
+                if left {
+                    32.0
+                } else {
+                    -44.0
+                }
+            }
+        };
+        return ([tilt.sin(), -tilt.cos(), 0.0], reach.to_radians() * sweep);
+    }
+    sabrina_cast_rotation(s)
 }
 
 /// Model-local axis/angle shared by the rendered arms and sampled contacts.
@@ -259,9 +320,11 @@ pub fn sabrina_cast_rotation(sabrina: &SabrinaEntity) -> ([f32; 3], f32) {
     };
     let direction = direction.unit();
     let yaw = sabrina_visual_yaw(sabrina);
-    // Undo the actor's yaw, then pitch, to express the spell aim in model space.
-    let local_xy = v(direction.x * yaw.cos(), direction.y).rotate(-sabrina.swimming.pitch);
-    let local_z = direction.x * yaw.sin();
+    // Undo yaw, pitch and roll to express the spell aim in model space.
+    let local_xy = v(direction.x * yaw.cos(), direction.y).rotate(-visual_pitch(sabrina));
+    let yz = v(local_xy.y, direction.x * yaw.sin()).rotate(-sabrina.maneuver.roll());
+    let local_xy = v(local_xy.x, yz.x);
+    let local_z = yz.y;
     // The authored reach points along +X; its cross product with the aim gives
     // the correction axis. Parallel aims need a stable fallback axis.
     let perpendicular_length = (local_xy.y * local_xy.y + local_z * local_z).sqrt();

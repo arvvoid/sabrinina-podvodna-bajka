@@ -81,10 +81,20 @@ impl Options {
         let mut options = Self::from_arguments(std::env::args(), crate::current_platform());
         options.capture_fxaa = std::env::var("SABRINA_CAPTURE_AA").as_deref() == Ok("fxaa");
         if let Some(directory) = std::env::var_os("SABRINA_CAPTURE_FRAMES") {
-            assert_eq!(
-                options.capture.as_deref(),
-                Some("demo"),
-                "SABRINA_CAPTURE_FRAMES requires --capture-demo"
+            assert!(
+                matches!(
+                    options.capture.as_deref(),
+                    Some(
+                        "demo"
+                            | "pose-idle"
+                            | "pose-stroke"
+                            | "pose-face-sing"
+                            | "credits"
+                            | "hr-credits"
+                            | "it-credits"
+                    )
+                ),
+                "SABRINA_CAPTURE_FRAMES requires a demo, pose-idle, pose-stroke, pose-face-sing or credits capture"
             );
             let directory = std::path::PathBuf::from(directory);
             std::fs::create_dir_all(&directory)
@@ -350,6 +360,7 @@ fn update_clock(time: Res<Time>, mut ui: ResMut<SessionUi>) {
 }
 
 pub fn input(
+    mut stick_held: Local<bool>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
@@ -377,16 +388,71 @@ pub fn input(
     let mut wave = keys.just_pressed(KeyCode::KeyF) || mouse.just_pressed(MouseButton::Left);
     let mut wave_held = keys.pressed(KeyCode::KeyF) || mouse.pressed(MouseButton::Left);
     let mut cast = keys.just_pressed(KeyCode::Space) || mouse.just_pressed(MouseButton::Right);
-    let mut movement = Vec2::new(
-        (keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight)) as u8 as f32
-            - (keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft)) as u8 as f32,
-        (keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp)) as u8 as f32
-            - (keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown)) as u8 as f32,
-    );
+    let mut movement = Vec2::ZERO;
+    let mut tap = Vec2::ZERO;
+    for (letter, arrow, direction) in [
+        (KeyCode::KeyW, KeyCode::ArrowUp, Vec2::Y),
+        (KeyCode::KeyS, KeyCode::ArrowDown, Vec2::NEG_Y),
+        (KeyCode::KeyA, KeyCode::ArrowLeft, Vec2::NEG_X),
+        (KeyCode::KeyD, KeyCode::ArrowRight, Vec2::X),
+    ] {
+        if keys.pressed(letter) || keys.pressed(arrow) {
+            movement += direction;
+        }
+        if keys.just_pressed(letter) || keys.just_pressed(arrow) {
+            tap = direction;
+        }
+    }
+    use sim::moves::Trick;
+    let chord = |direction: Vec2| {
+        if direction.y.abs() >= direction.x.abs() {
+            if direction.y > 0.0 {
+                Trick::Arch
+            } else {
+                Trick::Sweep
+            }
+        } else if direction.x < 0.0 {
+            Trick::RollLeft
+        } else {
+            Trick::RollRight
+        }
+    };
+    let shifts = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
+    let mut trick = if keys.just_pressed(KeyCode::KeyR) {
+        Some(Trick::Backflip)
+    } else if keys.any_pressed(shifts) && tap != Vec2::ZERO {
+        Some(chord(tap))
+    } else if keys.any_just_pressed(shifts) && movement != Vec2::ZERO {
+        Some(chord(movement))
+    } else {
+        None
+    };
     if let Some(pad) = hints.active.and_then(|entity| pads.get(entity).ok()) {
         let stick = pad.left_stick();
-        if stick.length() > 0.2 {
-            movement += stick * ((stick.length() - 0.2) / 0.8 / stick.length());
+        let stick_length = stick.length();
+        // Re-arm only after returning to neutral. Holding or rotating the
+        // stick through a turn must never count as two flicks.
+        if stick_length < 0.3 {
+            *stick_held = false;
+        } else if !*stick_held && stick_length > 0.7 {
+            *stick_held = true;
+            tap = if stick.x.abs() > stick.y.abs() {
+                Vec2::X * stick.x.signum()
+            } else {
+                Vec2::Y * stick.y.signum()
+            };
+            if pad.pressed(GamepadButton::North) {
+                trick = Some(chord(tap));
+            }
+        }
+        if stick_length > 0.55 && pad.just_pressed(GamepadButton::North) {
+            trick = Some(chord(stick));
+        }
+        if pad.just_pressed(GamepadButton::LeftTrigger) {
+            trick = Some(Trick::Backflip);
+        }
+        if stick_length > 0.2 {
+            movement += stick * ((stick_length - 0.2) / 0.8 / stick_length);
         }
         pausing |= pad.just_pressed(GamepadButton::Start);
         toggle |= pad.just_pressed(GamepadButton::East);
@@ -435,6 +501,11 @@ pub fn input(
         let p = ray.origin + ray.direction * t;
         pending.0.movement = sim::v(p.x, p.y);
     }
+    // Keep press edges pending across render frames without a fixed tick.
+    if tap != Vec2::ZERO {
+        pending.0.tap = sim::v(tap.x, tap.y);
+    }
+    pending.0.trick = trick.or(pending.0.trick);
     // UI consumes pointer clicks before tick so a button cannot also cast a crystal.
     pending.0.cast |= cast;
     pending.0.wave |= wave;
@@ -453,6 +524,15 @@ fn tick(
     mut demo_tick: Local<u32>,
     mut previous: ResMut<crate::presentation::Previous>,
 ) {
+    // Advance the facial animation while holding the singing close-up.
+    if ui.loaded
+        && !ui.paused()
+        && options.capture_frames.is_some()
+        && options.capture.as_deref() == Some("pose-face-sing")
+    {
+        simulation.0.session.time += 1.0 / 60.0;
+        return;
+    }
     if !ui.loaded
         || ui.paused()
         || options.capture.as_deref().is_some_and(|k| {
@@ -505,6 +585,8 @@ fn tick(
         input.movement = sim::v(0.65, 0.0);
     }
     // Consume one-shot actions once, even when a rendered frame runs several ticks.
+    pending.0.tap = sim::V2::default();
+    pending.0.trick = None;
     pending.0.cast = false;
     pending.0.wave = false;
     pending.0.toggle_song = false;

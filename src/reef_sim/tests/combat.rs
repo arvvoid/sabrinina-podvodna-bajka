@@ -212,7 +212,63 @@ fn song_reliably_lures_all_visitors_only_inside_the_fish_radius() {
 }
 
 #[test]
-fn song_lure_overrides_fish_pursuit_and_stops_when_radius_shrinks_or_song_stops() {
+fn drifting_visitors_take_the_same_course_regardless_of_the_school() {
+    for kind in 0..3 {
+        let mut school = encounter(false);
+        school.jelly[0].behaviour.kind = kind;
+        school.sabrina.vitality.invulnerable = 60.0;
+        for fish in &mut school.fish {
+            fish.rescue.shield = 60.0;
+        }
+        school.fish[0].motion.pos = v(-4.0, 8.0);
+        let mut single = school.clone();
+        single.fish[0].motion.pos = v(4.0, 8.0);
+        for fish in &mut single.fish[1..] {
+            fish.life.active = false;
+        }
+        let mut turns = 0;
+        for _ in 0..20 * 60 {
+            let before = school.jelly[0].behaviour.turn_in;
+            for world in [&mut school, &mut single] {
+                step(world, 1.0 / 60.0, Input::default());
+            }
+            let (a, b) = (school.jelly[0], single.jelly[0]);
+            assert_eq!(a.motion.pos, b.motion.pos);
+            assert_eq!(a.motion.velocity, b.motion.velocity);
+            if a.behaviour.turn_in > before {
+                turns += 1;
+            }
+        }
+        assert!(turns >= 2);
+    }
+}
+
+#[test]
+fn currents_curve_independently_and_carry_visitors_back_from_the_edges() {
+    let mut world = four_visitors();
+    for (index, visitor) in world.jelly.iter_mut().enumerate() {
+        visitor.behaviour.turn_in = 6.0;
+        visitor.behaviour.phase = if index % 2 == 0 {
+            std::f32::consts::FRAC_PI_2
+        } else {
+            -std::f32::consts::FRAC_PI_2
+        };
+    }
+    world.jelly[2].motion.pos = v(14.0, 9.0);
+    world.jelly[3].motion.pos = v(-14.0, 9.0);
+    world.jelly[3].motion.direction = v(-1.0, 0.0);
+    for _ in 0..3 * 60 {
+        jellyfish::jellyfish_and_contacts(&mut world, 1.0 / 60.0, &mut Events::default());
+    }
+    assert!(world.jelly[0].motion.pos.y < 7.8);
+    assert!(world.jelly[1].motion.pos.y > 8.2);
+    for visitor in &world.jelly[2..] {
+        assert!(visitor.motion.pos.x.abs() < 13.5);
+    }
+}
+
+#[test]
+fn song_lure_overrides_drift_and_stops_when_radius_shrinks_or_song_stops() {
     for stop in [false, true] {
         let mut world = encounter(true);
         world.sabrina.motion.pos = v(0.0, 8.0);
@@ -1632,4 +1688,43 @@ fn complete_game_has_exactly_ten_rounds_and_accumulates_each_score() {
     begin_visit(&mut world);
     assert_eq!(world.session.cycle, FINAL_ROUND);
     assert_eq!(world.points.total_score, total);
+}
+
+#[test]
+fn crystal_recoils_before_chaining_or_returning() {
+    for chain in [false, true] {
+        let mut world = if chain {
+            four_visitors()
+        } else {
+            encounter(true)
+        };
+        world.crystal.magic.state = Spell::Flying;
+        world.crystal.motion.pos = v(-2.0, 8.0);
+        world.crystal.motion.direction = v(1.0, 0.0);
+        let mut events = Events::default();
+        crystal(&mut world, 0.1, Input::default(), &mut events);
+        assert_eq!(world.crystal.magic.state, Spell::Burst);
+        let impact = world.crystal.motion.pos;
+        let input = Input {
+            cast: chain,
+            ..Input::default()
+        };
+        crystal(&mut world, 0.01, input, &mut events);
+        crystal(&mut world, 0.01, Input::default(), &mut events);
+        assert!(world.crystal.motion.pos.x < impact.x);
+        assert!(world.crystal.motion.pos.y > impact.y);
+        for _ in 0..100 {
+            jellyfish::jellyfish_and_contacts(&mut world, 0.01, &mut events);
+            crystal(&mut world, 0.01, Input::default(), &mut events);
+            if world.crystal.magic.hit_count == 2 || world.crystal.magic.state == Spell::Resting {
+                break;
+            }
+        }
+        assert!((0.2..0.4).contains(&world.jelly[0].motion.pos.x));
+        if chain {
+            assert_eq!(world.crystal.magic.hits[1], world.jelly[1].id);
+        } else {
+            assert_eq!(world.crystal.magic.state, Spell::Resting);
+        }
+    }
 }

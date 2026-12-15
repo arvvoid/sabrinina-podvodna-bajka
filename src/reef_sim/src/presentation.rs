@@ -29,6 +29,9 @@ pub fn interpolate(previous: &World, current: &World, alpha: f32) -> World {
     let a = &previous.sabrina;
     let b = &mut out.sabrina;
     if a.id == b.id {
+        if a.maneuver.kind == b.maneuver.kind {
+            b.maneuver.progress = mix(a.maneuver.progress, b.maneuver.progress, t);
+        }
         b.motion = motion(a.motion, b.motion, t);
         b.swimming.phase = mix(a.swimming.phase, b.swimming.phase, t);
         // These angles are continuous in the simulation, including half-turns.

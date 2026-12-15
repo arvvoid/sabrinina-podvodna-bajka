@@ -341,3 +341,22 @@ fn swimming_arms_follow_direction_but_do_not_override_idle_or_spells() {
     s.vitality.hurt_flash = 0.1;
     assert_eq!(sabrina_pose(&s), SabrinaPose::Hurt);
 }
+
+#[test]
+fn vertical_swimming_keeps_facing_through_the_sideways_sway() {
+    for facing in [-1.0, 1.0] {
+        let mut world = world();
+        let mut input = Input {
+            movement: v(facing, 0.0),
+            ..Input::default()
+        };
+        player_swimming(&mut world, 1.0 / 60.0, input);
+        for vertical in [-1.0, 1.0] {
+            input.movement = v(0.0, vertical);
+            for _ in 0..180 {
+                player_swimming(&mut world, 1.0 / 60.0, input);
+                assert_eq!(world.sabrina.swimming.facing, facing);
+            }
+        }
+    }
+}

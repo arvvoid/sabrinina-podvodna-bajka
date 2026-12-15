@@ -17,6 +17,9 @@ use bevy::{
 pub(crate) struct TailExtension {
     #[uniform(100)]
     pub color: Vec4,
+    #[uniform(101)]
+    // Reflected-light strength and surface (-1 face, 1 features, 0 other).
+    skin: Vec2,
 }
 
 impl MaterialExtension for TailExtension {
@@ -89,7 +92,7 @@ fn bind(
     preferences: Res<Preferences>,
 ) {
     for (entity, surface, name) in &surfaces {
-        if surface.actor != Actor::Sabrina || name.0 == "Sabrina_Hair" {
+        if surface.actor != Actor::Sabrina || crate::hair::is_hair_material(&name.0) {
             continue;
         }
         let tintable = is_tail(&name.0);
@@ -99,9 +102,18 @@ fn bind(
             warn!("Mermaid surface {} has no loaded base materials", name.0);
             continue;
         };
+        // The features mesh shares one draw call for eyes, lashes, mouth and ears.
+        let skin = match name.0.as_str() {
+            "Sabrina_Face" => Vec2::new(1.0, -1.0),
+            "Sabrina_Features" => Vec2::new(1.0, 1.0),
+            "Sabrina_Part_3" => Vec2::new(1.0, 0.0),
+            "Sabrina_Part_4" | "Sabrina_Part_5" => Vec2::new(0.76, 0.0),
+            _ => Vec2::ZERO,
+        };
         let normal = materials.add(ExtendedMaterial {
             base: normal.clone(),
             extension: TailExtension {
+                skin,
                 color: if tintable {
                     tint(&preferences)
                 } else {
@@ -111,7 +123,10 @@ fn bind(
         });
         let hurt = materials.add(ExtendedMaterial {
             base: hurt.clone(),
-            extension: TailExtension { color: Vec4::ZERO },
+            extension: TailExtension {
+                color: Vec4::ZERO,
+                skin,
+            },
         });
         commands
             .entity(entity)
@@ -222,7 +237,10 @@ mod tests {
         let mut others = Vec::new();
         for name in [
             "Sabrina_Hair",
+            "Sabrina_Wisps",
             "Sabrina_Face",
+            "Sabrina_Features",
+            "Sabrina_Trim",
             "Sabrina_Part_1",
             "Sabrina_Part_2",
             "Sabrina_Part_3",
@@ -248,7 +266,7 @@ mod tests {
                 .id();
             if is_tail(name) {
                 tails.push(entity);
-            } else if name != "Sabrina_Hair" {
+            } else if !matches!(name, "Sabrina_Hair" | "Sabrina_Wisps") {
                 bodies.push(entity);
             } else {
                 others.push(entity);
@@ -278,6 +296,22 @@ mod tests {
                 .resource::<Assets<TailMaterial>>()
                 .get(&surface.normal)
                 .unwrap();
+            let name = &app
+                .world()
+                .get::<bevy::gltf::GltfMaterialName>(*entity)
+                .unwrap()
+                .0;
+            let skin = matches!(
+                name.as_str(),
+                "Sabrina_Face"
+                    | "Sabrina_Features"
+                    | "Sabrina_Part_3"
+                    | "Sabrina_Part_4"
+                    | "Sabrina_Part_5"
+            );
+            assert_eq!(material.extension.skin.x > 0.0, skin);
+            assert_eq!(material.extension.skin.y > 0.0, name == "Sabrina_Features");
+            assert_eq!(material.extension.skin.y < 0.0, name == "Sabrina_Face");
             assert_eq!(material.base.base_color_texture, Some(texture.clone()));
             assert_eq!(material.base.normal_map_texture, Some(texture.clone()));
             assert_eq!(
@@ -376,7 +410,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(bodies.len(), 5);
-        assert_eq!(app.world().resource::<Assets<TailMaterial>>().len(), 22);
+        assert_eq!(bodies.len(), 7);
+        assert_eq!(
+            app.world().resource::<Assets<TailMaterial>>().len(),
+            2 * (bodies.len() + tails.len())
+        );
     }
 }

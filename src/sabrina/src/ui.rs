@@ -2473,7 +2473,7 @@ fn reward_line(key: &str) -> Option<(reef_sim::ScoreFeedback, &'static str)> {
         "reward-wave" => Some((reef_sim::ScoreFeedback::Wave, "Wave hit")),
         "reward-rescue" => Some((reef_sim::ScoreFeedback::Rescue, "Fish rescued")),
         "reward-retreat" => Some((reef_sim::ScoreFeedback::Retreat, "Visitor repelled")),
-        "reward-survivors" => Some((reef_sim::ScoreFeedback::Survivors, "Survivor bonus")),
+        "reward-survivors" => Some((reef_sim::ScoreFeedback::Survivors, "Safe fish bonus")),
         _ => None,
     }
 }
@@ -2493,6 +2493,7 @@ fn reward_opacity(time: f32) -> f32 {
 }
 
 fn update(
+    hints: Res<Hints>,
     simulation: Res<Simulation>,
     ui: Res<SessionUi>,
     preferences: Res<Preferences>,
@@ -2606,7 +2607,7 @@ fn update(
             }
             "defeat" => tr(
                 if reef_sim::alive(&simulation.0) == 0 {
-                    "All fish were lost. Try again and protect the school!"
+                    "The school swam away. Try again and look after the fish!"
                 } else {
                     "Sabrina needs a rest. Try again when you are ready."
                 },
@@ -2634,6 +2635,17 @@ fn update(
             "notice" => {
                 if ui.notice_time > 0.0 {
                     ui.notice.clone()
+                } else if ui.screen == Screen::Playing
+                    && reef_sim::moves::arch_available(&simulation.0)
+                {
+                    tr(
+                        if hints.style == Style::Keyboard {
+                            "Arch keyboard"
+                        } else {
+                            "Arch controller"
+                        },
+                        language,
+                    )
                 } else {
                     String::new()
                 }
@@ -2752,6 +2764,16 @@ mod tests {
         crawl.advance(100.0, false);
         assert_eq!(crawl.offset, crawl.limit);
         assert!(crawl.paused);
+    }
+
+    #[test]
+    fn croatian_round_feedback_celebrates_saved_fish() {
+        let (_, bonus) = reward_line("reward-survivors").unwrap();
+        assert_eq!(tr(bonus, 1), "Bonus za spašene ribice");
+        assert_eq!(tr("Fish safe: ", 1), "Spašene ribice: ");
+        let guide = reading_text(true, Style::Keyboard, 1);
+        assert!(guide.contains("za svaku spašenu ribicu"));
+        assert!(!guide.to_lowercase().contains("preživ"));
     }
 
     #[test]

@@ -10,12 +10,27 @@ import bevy_pbr::render::mesh_view_bindings::globals;
 import super::mermaid_surface::satin_roughness;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> color: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<uniform> skin: vec2<f32>;
 
 @fragment
 fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(input, front);
     pbr.material.perceptual_roughness = satin_roughness(pbr.N, pbr.material.perceptual_roughness);
-    pbr.material.reflectance *= 0.45;
+    // A constant vertex alpha of 0.44 identifies both eyeballs in the
+    // features mesh. Keep normal variance filtering on distant corneas.
+    let eye = skin.y > 0.5 && abs(input.color.a - 0.44) < 0.01;
+    if eye {
+        pbr.material.perceptual_roughness = clamp(pbr.material.perceptual_roughness * 0.56, 0.31, 0.49);
+    }
+    // The lip rings and waterline carry a warmer vertex tint. Use that
+    // gradient for a small moving highlight on the opaque face material.
+    var reflection = select(0.45, 0.86, eye);
+    if skin.y < -0.5 {
+        let moisture = smoothstep(0.0, 0.12, 1.0 - input.color.b);
+        pbr.material.perceptual_roughness *= 1.0 - 0.48 * moisture;
+        reflection += 0.47 * moisture;
+    }
+    pbr.material.reflectance *= reflection;
     pbr.material.metallic = min(pbr.material.metallic, 0.15);
     pbr.material.base_color = alpha_discard(
         pbr.material.flags, pbr.material.alpha_cutoff, pbr.material.base_color);
@@ -59,6 +74,18 @@ fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> Fragment
     }
     var output: FragmentOutput;
     output.color = apply_pbr_lighting(pbr);
+    if skin.x > 0.0 {
+        // Broad, warm reflected light softens the terminator on skin.
+        // Vertex alpha fades the fill out at the hairline on this opaque mesh.
+        let facing = max(dot(pbr.N, pbr.V), 0.0);
+        // Longer light paths at grazing angles favour red through the
+        // skin. The eye gets neutral fill so the iris retains its blue.
+        let edge = (1.0 - facing) * (1.0 - facing);
+        let warm = vec3<f32>(1.90, 1.36, 1.37) + vec3<f32>(0.50, 0.09, 0.045) * edge;
+        let bounce = pbr.material.base_color.rgb * select(warm, vec3<f32>(1.55, 1.67, 1.79), eye);
+        let fill = skin.x * input.color.a * (0.39 + 0.61 * facing);
+        output.color = vec4<f32>(output.color.rgb * (1.0 - 0.18 * fill) + bounce * fill, output.color.a);
+    }
     output.color = main_pass_post_lighting_processing(pbr, output.color);
     return output;
 }

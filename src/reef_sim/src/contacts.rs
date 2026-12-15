@@ -73,7 +73,7 @@ fn closest(a: Capsule, b: Capsule) -> (V2, V2) {
     (a.a + d1 * sabrina, b.a + d2 * t)
 }
 
-fn impulse(fish: &mut FishEntity, change: V2, normal: V2) {
+pub(crate) fn impulse(fish: &mut FishEntity, change: V2, normal: V2) {
     fish.contact.impulse = fish.contact.impulse + change;
     let speed = fish.contact.impulse.length();
     if speed > 6.0 {
@@ -107,7 +107,7 @@ fn raw_arm_sample(sabrina: &SabrinaEntity, index: usize) -> [f32; 3] {
 
 fn arm_sample(sabrina: &SabrinaEntity, index: usize) -> [f32; 3] {
     let point = raw_arm_sample(sabrina, index);
-    let (axis, angle) = sabrina_cast_rotation(sabrina);
+    let (axis, angle) = arm_rotation(sabrina, index < 3);
     if angle == 0.0 {
         return point;
     }
@@ -137,14 +137,27 @@ pub fn sabrina_palm_offset() -> f32 {
     crate::generated_contacts::PALM_OFFSET
 }
 
-pub fn sabrina_palm(sabrina: &SabrinaEntity) -> CrystalOrbit {
-    let [x, y, z] = arm_sample(sabrina, 6);
-    let xy = v(x, y).rotate(sabrina.swimming.pitch);
-    let yaw = sabrina_visual_yaw(sabrina);
+// Follow the same bank, pitch and yaw as the rendered skeleton.
+pub(crate) fn projected_offset(s: &SabrinaEntity, [x, y, z]: [f32; 3]) -> CrystalOrbit {
+    let yz = v(y, z).rotate(s.maneuver.roll());
+    let xy = v(x, yz.x).rotate(visual_pitch(s));
+    let yaw = sabrina_visual_yaw(s);
     CrystalOrbit {
-        offset: sabrina.motion.pos + v(xy.x * yaw.cos() + z * yaw.sin(), xy.y),
-        depth: 0.5 - xy.x * yaw.sin() + z * yaw.cos(),
+        offset: v(xy.x * yaw.cos() + yz.y * yaw.sin(), xy.y),
+        depth: yz.y * yaw.cos() - xy.x * yaw.sin(),
     }
+}
+
+fn project(s: &SabrinaEntity, point: [f32; 3]) -> CrystalOrbit {
+    let relative = projected_offset(s, point);
+    CrystalOrbit {
+        offset: s.motion.pos + relative.offset,
+        depth: 0.5 + relative.depth,
+    }
+}
+
+pub fn sabrina_palm(sabrina: &SabrinaEntity) -> CrystalOrbit {
+    project(sabrina, arm_sample(sabrina, 6))
 }
 
 pub fn fish_body(fish: &FishEntity) -> Capsule {
@@ -158,11 +171,7 @@ pub fn fish_body(fish: &FishEntity) -> Capsule {
 }
 
 pub fn sabrina_body(sabrina: &SabrinaEntity) -> [Capsule; 16] {
-    let yaw = sabrina_visual_yaw(sabrina);
-    let point = |p: V2| {
-        let p = p.rotate(sabrina.swimming.pitch);
-        sabrina.motion.pos + v(p.x * yaw.cos(), p.y)
-    };
+    let point = |p: V2| project(sabrina, [p.x, p.y, 0.0]).offset;
     let shape = |a, b, r| cap(point(a), point(b), r);
     let mut body = [Capsule::default(); 16];
     body[0] = shape(v(0.82, 0.95), v(0.65, 0.72), 0.32);
@@ -192,6 +201,9 @@ pub fn sabrina_body(sabrina: &SabrinaEntity) -> [Capsule; 16] {
         * (1.0 - (speed * 2.0).clamp(0.0, 1.0));
     let mut end = v(0.0, 0.0);
     for i in 0..6 {
+        if i < 2 {
+            angle += sabrina.maneuver.tail_bend(i);
+        }
         angle += if i == 0 {
             0.30
         } else if i == 1 {
@@ -215,11 +227,7 @@ pub fn sabrina_body(sabrina: &SabrinaEntity) -> [Capsule; 16] {
         body[8 + side * 2] = shape(end, middle, 0.22);
         body[9 + side * 2] = shape(middle, edge, 0.20);
     }
-    let arm_point = |index| {
-        let [x, y, z] = arm_sample(sabrina, index);
-        let xy = v(x, y).rotate(sabrina.swimming.pitch);
-        sabrina.motion.pos + v(xy.x * yaw.cos() + z * yaw.sin(), xy.y)
-    };
+    let arm_point = |index| project(sabrina, arm_sample(sabrina, index)).offset;
     for side in 0..2 {
         body[12 + side * 2] = cap(arm_point(side * 3), arm_point(side * 3 + 1), 0.16);
         body[13 + side * 2] = cap(arm_point(side * 3 + 1), arm_point(side * 3 + 2), 0.14);
@@ -279,16 +287,39 @@ fn bounds_overlap(a: Capsule, b: Capsule) -> bool {
         && b.a.y.min(b.b.y) <= a.a.y.max(a.b.y) + radius
 }
 
+fn space_followers(a: &mut FishEntity, b: &mut FishEntity, ca: Capsule, cb: Capsule) -> bool {
+    if !bounds_overlap(ca, cb) {
+        return false;
+    }
+    // The song can catch two fish in mid-crossing. Grow their shared clearance
+    // over the first part of the song instead of snapping them apart on entry.
+    let scale = (a.rescue.song_escort.min(b.rescue.song_escort) / 0.4).min(1.0);
+    let scaled = |c: Capsule, pos| {
+        cap(
+            pos + (c.a - pos) * scale,
+            pos + (c.b - pos) * scale,
+            c.radius * scale,
+        )
+    };
+    let delta = contact_displacement(scaled(ca, a.motion.pos), scaled(cb, b.motion.pos));
+    if delta == V2::default() {
+        return false;
+    }
+    // Split the correction without an impulse. At a wall, let the other fish
+    // take the share that couldn't be applied.
+    let old_a = a.motion.pos;
+    let old_b = b.motion.pos;
+    a.motion.pos = bounds(old_a + delta * 0.5);
+    b.motion.pos = bounds(old_b - delta + (a.motion.pos - old_a));
+    a.motion.pos = bounds(old_a + delta + (b.motion.pos - old_b));
+    true
+}
+
 pub fn soft_contacts(world: &mut World) {
-    contacts(world, true);
-}
-
-pub(crate) fn scenery_fish_contacts(world: &mut World) {
-    contacts(world, false);
-}
-
-fn contacts(world: &mut World, interact_with_sabrina: bool) {
-    let body = interact_with_sabrina.then(|| sabrina_body(&world.sabrina));
+    if world.sabrina.maneuver.passing() {
+        return;
+    }
+    let body = sabrina_body(&world.sabrina);
     let mut shapes = world.fish.map(|fish| fish_body(&fish));
     // Repeated, stable-order passes resolve overlap without changing rescue scores.
     for _ in 0..6 {
@@ -298,48 +329,23 @@ fn contacts(world: &mut World, interact_with_sabrina: bool) {
             if !a.life.active || a.rescue.teleport > 0.0 {
                 continue;
             }
-            for jellyfish in i + 1..FISH_COUNT {
-                let b = &mut world.fish[jellyfish];
-                if !b.life.active || b.rescue.teleport > 0.0 {
-                    continue;
+            if fish::follows_song(world, &a) {
+                for j in i + 1..FISH_COUNT {
+                    if !fish::follows_song(world, &world.fish[j]) {
+                        continue;
+                    }
+                    let b = &mut world.fish[j];
+                    if space_followers(&mut a, b, shapes[i], shapes[j]) {
+                        corrected = true;
+                        shapes[i] = fish_body(&a);
+                        shapes[j] = fish_body(b);
+                        if !song_reaches(world, a.motion.pos) {
+                            break;
+                        }
+                    }
                 }
-                let ca = shapes[i];
-                let cb = shapes[jellyfish];
-                if !bounds_overlap(ca, cb) {
-                    continue;
-                }
-                let (p, q) = closest(ca, cb);
-                let delta = p - q;
-                let radius = ca.radius + cb.radius;
-                if delta.dot(delta) >= radius * radius {
-                    continue;
-                }
-                corrected = true;
-                let side = if (a.motion.pos.y - b.motion.pos.y).abs() > 0.1 {
-                    (a.motion.pos.y - b.motion.pos.y).signum()
-                } else {
-                    1.0
-                };
-                // Clear the full vertical capsule extents without a bouncing impulse.
-                let top = |c: Capsule| c.a.y.max(c.b.y) + c.radius;
-                let bottom = |c: Capsule| c.a.y.min(c.b.y) - c.radius;
-                let gap = if side > 0.0 {
-                    top(cb) - bottom(ca)
-                } else {
-                    top(ca) - bottom(cb)
-                } + 0.02;
-                let old = a.motion.pos;
-                a.motion.pos = bounds(a.motion.pos + v(0.0, side * gap * 0.5));
-                let moved = (a.motion.pos.y - old.y).abs();
-                let old = b.motion.pos;
-                b.motion.pos = bounds(b.motion.pos - v(0.0, side * (gap - moved)));
-                let moved_b = (b.motion.pos.y - old.y).abs();
-                a.motion.pos =
-                    bounds(a.motion.pos + v(0.0, side * (gap - moved - moved_b).max(0.0)));
-                shapes[i] = fish_body(&a);
-                shapes[jellyfish] = fish_body(b);
             }
-            for &capsule in body.iter().flatten() {
+            for &capsule in &body {
                 let ca = shapes[i];
                 if !bounds_overlap(ca, capsule) {
                     continue;
