@@ -29,7 +29,7 @@ pub enum Actor {
 pub struct ActorVisual {
     pub model: Option<Entity>,
     pub variant: usize,
-    pub yaw: f32,
+    pub fish_roll: f32,
 }
 
 #[derive(Component, Clone)]
@@ -283,7 +283,7 @@ pub(crate) fn finish_load(
                 ActorVisual {
                     model: None,
                     variant: usize::MAX,
-                    yaw: 0.0,
+                    fish_roll: 0.0,
                 },
                 Transform::default(),
                 Visibility::default(),

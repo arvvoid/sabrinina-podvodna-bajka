@@ -447,6 +447,12 @@ def main():
                 assert len(colors[0]) == 4, f"{surface} needs vertex alpha for skin lighting"
                 alpha = [c[3] for c in colors]
                 assert min(alpha) < 0.01 and max(alpha) > 0.99, f"Missing hairline fade on {surface}"
+                if surface == "Sabrina_Face":
+                    # The shader reads the warm tint of the lip and lid rims
+                    # from vertex blue, independently of the skin fill in alpha.
+                    blue = [c[2] for c in colors]
+                    assert 0.87 < min(blue) < 0.90 and max(blue) > 0.99, "Missing facial moisture mask"
+                    assert any(0.91 < b < 0.98 for b in blue), "Missing soft edge on lip and lid highlights"
                 assert material.get("alphaMode", "OPAQUE") == "OPAQUE"
             if surface in {"Sabrina_Face", "Sabrina_Part_3", "Sabrina_Part_4", "Sabrina_Part_5"}:
                 pbr = material["pbrMetallicRoughness"]

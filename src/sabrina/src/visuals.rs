@@ -516,6 +516,27 @@ fn bind_reef(
     }
 }
 
+/// Keep the nose tangent to the path through a loop. Roll around that
+/// tangent to present the other flank without yawing away from the path.
+fn fish_orientation(fish: &sim::FishEntity, roll: &mut f32, dt: f32) -> Quat {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let d = fish.motion.direction;
+    // Near vertical, finish the previous bank. Small changes of direction
+    // while dodging a neighbour should not start a succession of flips.
+    let left = if d.x.abs() < 0.10 {
+        *roll > FRAC_PI_2
+    } else {
+        d.x < 0.0
+    };
+    let target = if left { PI } else { 0.0 };
+    if dt > 0.0 && fish.appearance.birth <= dt {
+        *roll = target;
+    } else {
+        *roll += (target - *roll) * (1.0 - (-8.0 * dt).exp());
+    }
+    Quat::from_rotation_z(d.y.atan2(d.x)) * Quat::from_rotation_x(*roll)
+}
+
 fn actors(
     rendered: Res<Presentation>,
     ui: Res<SessionUi>,
@@ -537,14 +558,14 @@ fn actors(
                 actors
                     .iter()
                     .filter(|(_, actor, _, _, _)| matches!(actor, Actor::Fish(_)))
-                    .map(|(entity, _, view, transform, _)| (entity, view.yaw, *transform))
+                    .map(|(entity, _, view, transform, _)| (entity, view.fish_roll, *transform))
                     .collect(),
             );
         }
     } else if let Some(saved) = reading.take() {
-        for (entity, yaw, transform) in saved {
+        for (entity, roll, transform) in saved {
             if let Ok((_, _, mut view, mut root, _)) = actors.get_mut(entity) {
-                view.yaw = yaw;
+                view.fish_roll = roll;
                 // Hidden pooled roots are not updated by the normal actor pass.
                 *root = transform;
             }
@@ -617,15 +638,7 @@ fn actors(
                         1.0
                     };
                 next.translation = Vec3::new(f.motion.pos.x, f.motion.pos.y, f.appearance.depth);
-                let target = if f.motion.direction.x < 0.0 {
-                    std::f32::consts::PI
-                } else {
-                    0.0
-                };
-                let diff = (target - view.yaw).sin().atan2((target - view.yaw).cos());
-                view.yaw += diff * (1.0 - (-7.45 * dt).exp());
-                next.rotation = Quat::from_rotation_y(view.yaw)
-                    * Quat::from_rotation_z(f.motion.direction.y.clamp(-1.0, 1.0).asin());
+                next.rotation = fish_orientation(f, &mut view.fish_roll, dt);
                 next.scale = Vec3::splat(size);
             }
             Actor::Jelly(i) => {
@@ -1274,6 +1287,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn looping_fish_follow_the_path_through_both_vertical_turns() {
+        let mut fish = sim::FishEntity::default();
+        fish.appearance.birth = 1.0;
+        let mut roll = 0.0;
+        let mut last = Quat::IDENTITY;
+        for degree in 0..=360 {
+            let (y, x) = (degree as f32).to_radians().sin_cos();
+            fish.motion.direction = sim::v(x, y);
+            let rotation = fish_orientation(&fish, &mut roll, 1.0 / 60.0);
+            assert!((rotation * Vec3::X).distance(Vec3::new(x, y, 0.0)) < 1e-5);
+            assert!(last.angle_between(rotation) < 0.42);
+            if degree % 180 == 0 {
+                assert!((rotation * Vec3::Y).y > 0.999);
+            }
+            last = rotation;
+        }
+    }
+
+    #[test]
     fn reading_restores_fish_roots_and_flying_crystal_trails() {
         use crate::{
             app::Simulation,
@@ -1326,7 +1358,7 @@ mod tests {
                                 ActorVisual {
                                     model: None,
                                     variant: 0,
-                                    yaw: 1.2 + i as f32,
+                                    fish_roll: 1.2 + i as f32,
                                 },
                                 Transform::from_rotation(Quat::from_rotation_y(0.7)),
                                 Visibility::default(),
@@ -1351,7 +1383,7 @@ mod tests {
                     .map(|&entity| {
                         (
                             entity,
-                            app.world().get::<ActorVisual>(entity).unwrap().yaw,
+                            app.world().get::<ActorVisual>(entity).unwrap().fish_roll,
                             *app.world().get::<Transform>(entity).unwrap(),
                             *app.world().get::<Visibility>(entity).unwrap(),
                         )
@@ -1377,15 +1409,18 @@ mod tests {
                         }
                     }
                     assert_ne!(
-                        app.world().get::<ActorVisual>(fish[0]).unwrap().yaw,
+                        app.world().get::<ActorVisual>(fish[0]).unwrap().fish_roll,
                         saved_fish[0].1
                     );
                     assert!(!app.world().resource::<Trail>().flying);
                     app.world_mut().resource_mut::<SessionUi>().screen = Screen::Pause;
                     for _ in 0..3 {
                         app.update();
-                        for &(entity, yaw, transform, visibility) in &saved_fish {
-                            assert_eq!(app.world().get::<ActorVisual>(entity).unwrap().yaw, yaw);
+                        for &(entity, roll, transform, visibility) in &saved_fish {
+                            assert_eq!(
+                                app.world().get::<ActorVisual>(entity).unwrap().fish_roll,
+                                roll
+                            );
                             assert_eq!(*app.world().get::<Transform>(entity).unwrap(), transform);
                             assert_eq!(*app.world().get::<Visibility>(entity).unwrap(), visibility);
                         }
@@ -1403,7 +1438,7 @@ mod tests {
                 app.update();
                 assert_ne!(app.world().resource::<Trail>().points, saved_trail);
                 assert_ne!(
-                    app.world().get::<ActorVisual>(fish[0]).unwrap().yaw,
+                    app.world().get::<ActorVisual>(fish[0]).unwrap().fish_roll,
                     saved_fish[0].1
                 );
             }

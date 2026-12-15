@@ -22,7 +22,15 @@ fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> Fragment
     if eye {
         pbr.material.perceptual_roughness = clamp(pbr.material.perceptual_roughness * 0.56, 0.31, 0.49);
     }
-    pbr.material.reflectance *= select(0.45, 0.86, eye);
+    // The lip rings and waterline carry a warmer vertex tint. Use that
+    // gradient for a small moving highlight on the opaque face material.
+    var reflection = select(0.45, 0.86, eye);
+    if skin.y < -0.5 {
+        let moisture = smoothstep(0.0, 0.12, 1.0 - input.color.b);
+        pbr.material.perceptual_roughness *= 1.0 - 0.48 * moisture;
+        reflection += 0.47 * moisture;
+    }
+    pbr.material.reflectance *= reflection;
     pbr.material.metallic = min(pbr.material.metallic, 0.15);
     pbr.material.base_color = alpha_discard(
         pbr.material.flags, pbr.material.alpha_cutoff, pbr.material.base_color);

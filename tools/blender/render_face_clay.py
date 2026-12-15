@@ -39,11 +39,11 @@ head = rig.data.bones["Head"]
 up = (rig.matrix_world.to_3x3() @ (head.tail_local - head.head_local)).normalized()
 right = (body.matrix_world.to_3x3() @ Vector((0, 1, 0))).normalized()
 front = right.cross(up).normalized()
-center = body.matrix_world.translation + up * 1.60 + front * 0.07
+center = body.matrix_world.translation + up * 1.65 + front * 0.07
 bpy.ops.object.camera_add()
 camera = bpy.context.object
 camera.data.type = "ORTHO"
-camera.data.ortho_scale = 0.97
+camera.data.ortho_scale = 1.04
 scene.camera = camera
 bpy.ops.object.light_add(type="AREA")
 key = bpy.context.object
@@ -85,8 +85,8 @@ for label, smile, singing in [("rest", 0, 0), ("smile", 0.9, 0.165), ("sing", 0.
 
 # Check the throat, collarbones and shoulder slope with the hair still hidden.
 keys["SoftSmile"].value = keys["Singing"].value = 0
-center = body.matrix_world.translation + up * 1.16 + front * 0.05
-camera.data.ortho_scale = 2.06
+center = body.matrix_world.translation + up * 1.19 + front * 0.05
+camera.data.ortho_scale = 2.14
 for angle in (0, -55, 90, -90, 180):
     render(f"shoulders-{angle}", angle, angle - 40)
 

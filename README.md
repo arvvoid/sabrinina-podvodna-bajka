@@ -43,7 +43,7 @@ For now, Linux and Windows are the main tested platforms. macOS builds are also 
 
 The idea is simple. Sabrina is a mermaid protecting an underwater reef full of tropical fish.
 
-During peaceful periods, fish swim around naturally and the game feels like a virtual aquarium. Every now and then jellyfish appear and try to eat the fish. Sabrina can protect them using three magical abilities.
+During peaceful periods, fish swim in independent loops and pass freely across each other's paths. They make room for each other when Sabrina's song gathers them together. Every now and then jellyfish drift through on changing currents and eat fish they touch. Sabrina can protect the fish using three magical abilities.
 
 You can play through 10 rounds, try to get a good score and defeat the jellyfish, or simply switch to Aquarium mode and enjoy the underwater world without enemies or competition.
 

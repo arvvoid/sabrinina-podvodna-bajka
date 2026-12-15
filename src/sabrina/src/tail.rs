@@ -18,7 +18,7 @@ pub(crate) struct TailExtension {
     #[uniform(100)]
     pub color: Vec4,
     #[uniform(101)]
-    // Reflected-light strength and whether the primitive contains the eyes.
+    // Reflected-light strength and surface (-1 face, 1 features, 0 other).
     skin: Vec2,
 }
 
@@ -110,14 +110,12 @@ fn bind(
             "Sabrina_Part_4" | "Sabrina_Part_5" => 0.76,
             _ => 0.0,
         };
-        let skin = Vec2::new(
-            skin_fill,
-            if name.0 == "Sabrina_Features" {
-                1.0
-            } else {
-                0.0
-            },
-        );
+        let surface_kind = match name.0.as_str() {
+            "Sabrina_Face" => -1.0,
+            "Sabrina_Features" => 1.0,
+            _ => 0.0,
+        };
+        let skin = Vec2::new(skin_fill, surface_kind);
         let normal = materials.add(ExtendedMaterial {
             base: normal.clone(),
             extension: TailExtension {
@@ -319,6 +317,7 @@ mod tests {
             );
             assert_eq!(material.extension.skin.x > 0.0, skin);
             assert_eq!(material.extension.skin.y > 0.0, name == "Sabrina_Features");
+            assert_eq!(material.extension.skin.y < 0.0, name == "Sabrina_Face");
             assert_eq!(material.base.base_color_texture, Some(texture.clone()));
             assert_eq!(material.base.normal_map_texture, Some(texture.clone()));
             assert_eq!(

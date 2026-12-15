@@ -35,7 +35,7 @@ def smooth(a, b, x):
 
 def axis(t):
     return np.array([0.035 + 0.134 * t, BRAID_ROOT - BRAID_LENGTH * t,
-                     -0.258 - 0.204 * t - 0.079 * np.sin(math.pi * t)])
+                     -0.296 - 0.166 * t - 0.079 * np.sin(math.pi * t)])
 
 
 def spine(rig):
@@ -406,7 +406,10 @@ def framing(hair):
                          (245, 1761, 275, 26), (265, 1755, 203, 24), (267, 1749, 134, 17),
                          (264, 1706, 73, 4)], float)
         bang[:, 1] += (side * 9) * np.sin(np.linspace(0, math.pi, len(bang)))
-        bang[:4, 0] -= side * 7
+        # Open the sweep above one brow. The tips tuck behind the
+        # temple so the side lock can travel back towards the braid.
+        bang[:4, 0] -= side * 10
+        bang[:, 0] += [0, 3, 10, 12, 14, 14, 11, 6, 0, 0]
         bang[:, 1] += np.array([0, 1, 3, 7, 9, 13, 9, 2, 0, 0])
         hair.lock(bang, side, 29, 9, depth=0.68, shade=0.61 + 0.42 * smooth(0.0, 0.24, np.linspace(0, 1, 29)), outside="scalp")
         brow = bang.copy()
@@ -424,6 +427,9 @@ def framing(hair):
         curl[:, 1] += 32 * side * t**2
         curl[:, 2] += 43 * side * t**2
         curl[:, 0] += [0, 2, 6, 13, 16, 21, 17, 9, 0, 0]
+        # Frame the cheek without covering its outer contour in profile.
+        curl[:, 0] += [0, 4, 12, 26, 34, 30, 20, 15, 11, 6]
+        curl[:, 2] -= [0, 0, 18, 34, 41, 46, 49, 39, 27, 19]
         curl[:, 3] *= 1.10
         hair.lock(curl, side, 27, 7, depth=0.82, shade=0.95)
         tucked = [(219, 1790, 150, 20), (238, 1706, 181, 31), (216, 1635, 178, 26), (213, 1559, 135, 23),
@@ -432,12 +438,29 @@ def framing(hair):
         tucked = np.array(tucked, float)
         tucked[3:, 1] += (8 - 29 * side) * np.linspace(0, 1, 6)
         tucked[:, 0] += [0, 3, 9, 18, 22, 17, 13, 11, 6]
+        tucked[:, 0] += [0, 2, 14, 25, 30, 27, 21, 14, 8]
+        tucked[:, 2] -= [0, 0, 32, 54, 72, 81, 65, 50, 37]
         tucked[:, 3] *= 1.18
         tucked[:, 2] -= 16 * np.sin(np.linspace(0, math.pi, len(tucked)))
         hair.lock(tucked, side, 25, 7, shade=0.82)
         loose = [(161, 1795, 278, 12), (207, 1744, 263, 18), (221, 1681, 247, 16),
                  (201, 1618, 240, 15), (175, 1559, 222, 10), (162, 1509, 180, 7), (184, 1460, 158, 0.3)]
-        hair.lock(loose, side, 17, 5, shade=1.05)
+        loose = np.array(loose, float)
+        loose[:, 0] += [0, 4, 7, 18, 33, 42, 49]
+        loose[:, 2] -= [0, 0, 8, 24, 31, 56, 90]
+        hair.lock(loose, side, 21, 6, shade=1.05)
+        # A fine wisp sweeps from the fringe behind the ear, leaving
+        # daylight between the curl and the heavier gathered section.
+        drift = np.array([
+            (132, 1813, 367, 3), (201, 1786, 339, 5), (261, 1760, 283, 8),
+            (280, 1720, 178, 8), (284, 1679, 55, 6), (263, 1640, -60, 3),
+            (233, 1646, -142, 1),
+        ], float)
+        drift[:, 1] += side * 11 * np.sin(np.linspace(0, math.pi, len(drift)))
+        hair.lock(drift, side, 24, 5, shade=1.07, depth=0.63)
+        drift[:, 1] -= [0, 12, 17, 16, 20, 12, 0]
+        drift[:, 3] *= 1.48
+        hair.lock(drift, side, 22, 2, shade=1.05, card=True, outside="scalp")
         for path, direction, width in [(brow, -1, 8), (bang, 1, 7), (curl, -1, 11), (curl, 1, 12),
                                         (tucked, 1, 9), (loose, -1, 8)]:
             q = np.array(path, float)
