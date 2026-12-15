@@ -1,163 +1,159 @@
-# Art workflow
+# Editing the game artwork
 
-Maintained Blender sources live in `art/`. They use packed textures and export to self-contained GLBs in `assets/`. Normal editing does not need the original high-poly inputs.
+Start with the saved Blender files in [`art/`](../art/). They contain the meshes, rigs, actions and packed textures. The game reads the exported files in [`assets/`](../assets/), not the Blender files.
 
-| Asset | Triangles | Bones | Clips |
-|---|---:|---:|---|
-| Sabrina | 76,302 | 75 | Idle, Swim, Turn_Left, Turn_Right, Sing, Wave, Hurt, Throw, Dive, Greeting |
-| Each of 13 fish | 7,800 | 6 | Idle, Swim |
-| Jellyfish | 9,520 | 28 | Pulse, Nibble, Drift |
-| Reef | 150,000 | — | — |
-| Ocean crystal | 3,000 | — | — |
+Run the commands below from the repository root. If you only want to play, follow the [build instructions](../README.md#building-from-source) instead.
 
-## Edit and export
+## Exporting Sabrina
 
-Edit the saved Blender source. Keep the armature's `asset_id`, bone names and action names. Export from the repository root:
+1. Open [`art/characters/sabrina.blend`](../art/characters/sabrina.blend). Edit `Sabrina_Surface` for the body, face and costume, `Sabrina_Groom` for the hair, or `Sabrina_Rig` for poses. Save the file.
+2. Check the rig, export the saved artwork and validate the results.
 
-```sh
-blender --background art/characters/sabrina.blend --python-exit-code 1 --python tools/blender/export_character.py
-blender --background art/environments/reef_ruins.blend --python-exit-code 1 --python tools/blender/export_environment.py
-blender --background art/props/ocean_crystal.blend --python-exit-code 1 --python tools/blender/export_prop.py
-blender --background art/characters/sabrina.blend --python-exit-code 1 --python tools/blender/validate_sabrina_rig.py
-python3 tools/validate_models.py
-```
+   ```sh
+   blender --background art/characters/sabrina.blend --python-exit-code 1 --python tools/blender/validate_sabrina_rig.py
+   blender --background art/characters/sabrina.blend --python-exit-code 1 --python tools/blender/export_character.py
+   python3 tools/validate_models.py
+   python3 tools/export_rust_contacts.py --check
+   ```
 
-Use the same character exporter for fish and jellyfish, changing the source filename. Exporters preserve saved artwork; they do not rebuild it. Commit the Blender source, GLB and affected generated files together.
+3. [Check the result in the game](#checking-the-result-in-the-game) before committing the source and any changed outputs together.
 
-Keep all 13 fish and the derived models in `assets/render_lods/`. They are runtime assets, not spare copies.
+The exporter writes `assets/models/sabrina.glb`, samples the poses into `art/characters/sabrina.contacts.json` and regenerates `src/reef_sim/src/generated_contacts.rs`. It needs `rustfmt` for the last step. Don’t edit either contact file by hand. Re-export after changing an action or the geometry used for collisions.
 
-## Sabrina
+## Editing Sabrina
 
-Edit `art/characters/sabrina.blend` directly. It contains the body and face (`Sabrina_Surface`), hair (`Sabrina_Groom`), rig, ten actions and 27 packed images. No generation step is needed before editing or exporting.
+### Face and expressions
 
-### Braid
+For small changes, select `Sabrina_Surface` and open **Object Data Properties → Shape Keys**. The 14 sliders named `Sculpt / …` adjust the jaw, cheeks, eyes, lips and other features. Save the slider values in the Blender file. The exporter applies the unmuted offsets to a temporary copy of the rest pose and all four expressions. The sliders themselves stay in Blender.
 
-`Sabrina_Groom` includes the cap, fringe, headband, side curls, hair cards and three-strand braid. Its 19,120 triangles include 1,328 for cards. Keep the hairline fitted to the forehead and the curls clear of the ears. If you change the braid width, check `braid_radius` in `src/sabrina/src/hair.rs` so the braid still clears the shoulders.
+The game blends these four keys **in this order**. Only `Sabrina_Face` and `Sabrina_Features` should move.
 
-Keep U along the strands for anisotropic highlights. The opaque `Sabrina_Hair` uses a 2048px colour atlas and 1024px tangent-space normal map. The two-sided `Sabrina_Wisps` uses a 512px RGBA map with a 0.42 cutout in the GLB. In Bevy only those fine strands blend at 62% opacity to reduce aliasing as they shrink to subpixel widths.
-
-### Face
-
-Use `assets/ui/loading.jpg` for the overall proportions and `art/icons/app_icon.png` for the facial features. The swept ear tips are intentional.
-
-| Part | Material | What it is |
-|---|---|---|
-| Skin | `Sabrina_Face` | Quads in rings around each eye opening and the mouth, a patch without a pole on the crown and a band of triangles onto the neck |
-| Eyes, lashes, mouth, ears | `Sabrina_Features` | Eyeballs with painted irises and two catchlights each, upper lash lines, a mouth lining with upper teeth and separate pointed ear shells |
-| Hairline | `Sabrina_Hair`, `Sabrina_Wisps` | The roots overlap the forehead and temples. Both materials belong to the separate groom and remain pinned to `Head` here. |
-
-The lids continue from the cheek and brow loops and close over the eyeballs. The mouth pocket follows the two lip edges. They share positions at rest and separate as the jaw opens. Rain v3.4 served as a visual study of the socket, cheek and jaw transitions. The fitted head retains Sabrina’s facial loops and rig.
-
-Keep the 52 neck attachment points aligned when editing the jaw or throat. Check the fit under the chin, behind the ears and at the hairline in profile.
-
-Select `Sabrina_Surface` in Blender and open Object Data Properties → Shape Keys. The 14 `Sculpt / ` sliders range from −1 to 1. They adjust the jaw, chin, cheeks, nose, lids, lips, mouth corners, brow height and ear tips. Save these settings in the source file. The exporter applies unmuted offsets to a temporary copy of the basis and the four expressions. Only the four expressions remain animatable in the game.
-
-When reviewing an expression, hide `Sabrina_Groom` in Blender to check the silhouette and the neck seam. Compare the same expression under game lighting before changing its proportions.
-
-The skin's paint is the top-left square of the packed `Sabrina_Complexion` image. It unwraps as a disc centred on the nose, with the scalp squeezed into the rim. The remaining area is reserved. The groom has its own atlas. Body skin is deeper in tone than it appears in play because the game adds warm fill light. Match new face colors to the neck in a capture, not in Blender.
-
-The game blends the four relative shape keys on `Sabrina_Surface` in `expression_weights` in `src/sabrina/src/assets.rs`. Keep their order.
-
-| Key | Check at full weight |
+| Shape key | What to check at full weight |
 |---|---|
-| `Blink` | The upper lids close over the lower lids and hide the eyes, at rest and while smiling or singing. |
-| `SoftSmile` | The cheeks and lower lids rise as the mouth corners lift. Both lip edges stay in contact. |
-| `Singing` | The lower jaw pivots below the ears. The corners draw inward as the lips part and the upper teeth stay fixed. |
+| `Blink` | The lids cover the eyes completely, even during a smile or a song. The lashes follow the upper lids. |
+| `SoftSmile` | The cheeks and lower lids rise. The mouth corners lift without opening the lips. |
+| `Singing` | The jaw pivots below the ears. The lips part, the corners draw inward and the upper teeth stay put. |
 | `Wonder` | The brows and upper lids lift slightly. |
 
-The greeting blends in 16.5% of the jaw opening from `Singing` after the cheeks begin to rise. The idle smile keeps the jaw closed. The game also blends `Singing` with `SoftSmile` to shape each vowel. The timing in `song_pose` follows the playback position of `assets/audio/siren_song.ogg`. If the audio changes, update the phrase keys and loop duration in `src/sabrina/src/assets.rs`. To inspect one loop at 15 fps, use an empty frame directory. The capture advances the expression on the simulation clock and keeps the camera fixed.
+Keep the eyes still in every expression and the catchlights on the same side of both pupils. The game adds the head turns and nods. Leave those out of the shape keys. If you replace `assets/audio/siren_song.ogg`, update `song_pose` and the loop duration in [`assets.rs`](../src/sabrina/src/assets.rs) so the vowels still match the recording.
 
-```sh
-SABRINA_CAPTURE_FRAMES="$PWD/target/face-preview/song" ./tools/run.sh --capture-pose-face-sing --fullhd
-```
+Hide `Sabrina_Groom` to inspect the jaw and neck in profile. The 52 attachment points under the chin and around the nape have matching weights and normals on both sides of the seam. Expression offsets should fade to zero there. Check the seam during `Sing` and the turn in `Greeting`.
 
-For a freshly exported model, set `SABRINA_ASSETS="$PWD/assets"` in the environment of each capture command to bypass the copy embedded in the binary. Compare `./tools/run.sh --capture-pose-face --fullhd` with `./tools/run.sh --capture-pose-face-sing --fullhd` for close-ups at the gameplay camera angle. Append `-left` to either capture name to check the opposite side. The single singing still holds the first open vowel at 76% of the authored jaw travel. At rest and while singing, the game adds a small lift and turn through the neck and head in `correct_bones`. During the credits wave, the neck and head turn toward the viewer and ease back before the spin. Keep these turns out of the facial shape keys. Use `./tools/run.sh --capture-hr-credits --fullhd` to check the smile under game lighting.
+### Skin and costume
 
-Both eyes share one gaze, mirrored across the face, and their catchlights sit on the same side of each pupil. The eyeballs do not move in any shape key. Vertex colors define the dark iris rim, radial fibers and shadow from the upper lid. The upper lashes ride the lid and tip downward as it closes. The lower lashes and waterline are painted along the lower lid curve and move with the cheek during a smile.
+Use [the loading screen](../assets/ui/loading.jpg) for the costume and proportions and [the app icon](../art/icons/app_icon.png) for the face. The face paint occupies the top-left square of the packed `Sabrina_Complexion` image. Compare the face and neck in a game capture before repainting: the game adds warm fill light that Blender’s viewport won’t show.
 
-On `Sabrina_Face`, keep the blue component of vertex color at 1 on dry skin. The lip and eyelid rings grade down to 0.88 and 0.90 respectively. The shader uses that subtle warm tint to lower roughness and strengthen reflections as the face turns. Keep these values on the moving rings so highlights follow a smile or blink. This uses the existing material and draw call.
+Keep `Color` active when exporting. The [skin shader](../assets/shaders/tail.wesl) reads its channels even on opaque materials.
 
-The head and neck meet at a loop under the chin and round the nape. Vertices on the loop are duplicated, with the same bone weights and normals on both sides. Expression offsets taper to zero there. Check the profile during `Sing` and the head turn in `Greeting`.
-
-### Skin and accessories
-
-The face, torso and arms (`Sabrina_Face` and `Sabrina_Part_3` through `Sabrina_Part_5`) use the painted base color with a constant roughness near 0.8. The original metallic and roughness maps produce bright patches on the neck and shoulders. The shells on `Sabrina_Part_6` retain a weaker normal map for the ridges.
-
-The alpha channel of the active `Color` attribute controls reflected light on opaque skin in `assets/shaders/tail.wesl`. It is one across the face and fades to zero under the hair. The fill warms toward grazing angles. Within `Sabrina_Features`, reserve alpha 0.44 for the eyeballs. The shader uses it to give them a smoother, more reflective surface and neutral fill in the same draw call. The mouth interior and teeth take 0.10, and the lashes take zero. Match the neck across the loop under the chin. RGB holds the iris, lip and trim colors. Export with the active color layer so glTF retains alpha even on opaque surfaces.
-
-Use `assets/ui/loading.jpg` for the costume. Select `Sabrina_Trim` on `Sabrina_Surface` to edit the beaded shoulder straps, paired pearl strands at the sides, the two lower loops of 26 pearls each, gold chain and ivory crescent. Their colors use the `Color` corner attribute. Fit each shoulder strand to the high point of its shell and follow the skin up to the shoulder. Blend bone weights from the adjacent surface, then check the fit in profile during `Dive` and `Greeting`.
-
-Each pearl under the shells is a separate connected piece. In Edit Mode use Select Linked over one bead and keep its weights uniform so it stays round. The skin beneath the strands overlaps the torso at the edges. Inspect the join in profile while bending the torso. Check the pearls at game scale in the idle and credits captures before adjusting their size or spacing.
-
-### Rig and poses
-
-Edit poses in the Action Editor on `Sabrina_Rig`. Keep the action names, frame ranges and frame rate (30 FPS) so the game and exported contacts stay in sync.
-
-Preserve the hand-shaped inner elbows and the filled areas across the upper back, nape and shoulders in the Blender source. The Shoulder bones follow the upper arms and cancel 48% of their axial twist at the shoulder cap. Their influence fades out before the elbow. Both Shoulder and Elbow are skin supports outside the chain that positions the hands.
-
-Keep the softened palm normals and the local UV corrections on the left thumb and right fingers. Check both palms with the idle pose lit from above, then inspect the backs of the hands in the rest pose.
-
-### Optional animation authoring
-
-`tools/blender/rig_sabrina.py` is only for changing the scripted choreography. It replaces the selected actions and saves the open file, overwriting any hand edits to those actions. Try it on a copy first. It does not rebuild the mesh or skeleton.
-
-| Option | Actions replaced |
+| Surface | Values to preserve |
 |---|---|
-| `--greeting` | Greeting |
-| `--swimming-poses` | Idle, Swim, Turn_Left, Turn_Right and Dive |
-| `--actions-only` | All ten actions |
+| `Sabrina_Face` | Alpha is 1 on exposed skin and fades to 0 under the hair. Blue is 1 on dry skin, grading to 0.88 on lips and 0.90 on eyelids for highlights. |
+| `Sabrina_Features` | Alpha is 0.44 for eyes, 0.10 for the mouth interior and teeth, and 0 for lashes. |
+| Face, torso and arms | Keep roughness near 0.8. The original metallic and roughness maps leave bright patches on the neck and shoulders. |
 
-For example, to preview changes to the swim strokes on a copy:
+Select `Sabrina_Trim` on `Sabrina_Surface` to edit the straps, pearls, chain and crescent. In Edit Mode, use **Select Linked** over a bead and keep its weights uniform so it stays round. Match the strap weights to the shoulder beneath them, then check the fit during `Dive` and `Greeting`.
+
+### Hair and braid
+
+Keep the hairline against the forehead, the curls clear of the ears and the scalp pinned to `Head`. Preserve the connected chain from `Hair_0_1` to `Hair_0_10`. Don’t bake motion or facial expressions into the hair. The game animates it with springs in [`hair.rs`](../src/sabrina/src/hair.rs). If you change the braid’s width, check `braid_radius` so the braid still clears the shoulders and tail.
+
+Keep the two hair materials separate and export tangents with the U axis running along the strands. `Sabrina_Hair` uses a 2048 px color atlas and a 1024 px normal map. `Sabrina_Wisps` uses a two-sided 512 px RGBA map with a 0.42 cutout in the GLB. The game blends only the wisps at 62% opacity to soften the fine strands.
+
+### Poses and timing
+
+Edit actions on `Sabrina_Rig` in Blender’s Action Editor. Keep the names, frame ranges and 30 fps timing. Animate in place: the simulation moves Sabrina through the reef.
+
+- Keep the rest axes aligned from `Root` through `Head`. Preserve `Hand_R`, the six connected tail joints, fingers and fins.
+- The shoulder and elbow support bones shape the skin without moving the hands. The shoulders counter 48% of upper-arm twist. The rig check allows up to 5% change in elbow thickness and also checks hand travel, reach and loop continuity.
+- Release the crystal at frame 33 of the 48-frame `Throw` action. The game and exported contacts use the same 30-degree viewing angle.
+- `Greeting` plays from 10 to 16 seconds on each credits pass. Its four strokes need to blend into the swim at both ends. Keep it out of the nine gameplay contact tracks. The route and spin live in [`presentation.rs`](../src/sabrina/src/presentation.rs), and the smile is blended in [`assets.rs`](../src/sabrina/src/assets.rs).
+
+### Optional scripted animations
+
+Use [`rig_sabrina.py`](../tools/blender/rig_sabrina.py) only if you want to change the scripted choreography. **It replaces the selected actions and saves the file.** Normal exports don’t run it. To try new swim strokes without losing hand edits, work on a copy:
 
 ```sh
-cp art/characters/sabrina.blend /tmp/sabrina-swim.blend
-blender --background /tmp/sabrina-swim.blend --python-exit-code 1 \
+mkdir -p target/animation-preview
+cp art/characters/sabrina.blend target/animation-preview/swim.blend
+blender --background target/animation-preview/swim.blend --python-exit-code 1 \
   --python tools/blender/rig_sabrina.py -- --swimming-poses
 ```
 
-## Animation and contacts
+| Option | Actions replaced |
+|---|---|
+| `--swimming-poses` | `Idle`, `Swim`, `Turn_Left`, `Turn_Right`, `Dive` |
+| `--greeting` | `Greeting` only. Edit `greeting_arm` in seconds from the start of the clip. |
+| `--actions-only` | All ten actions, including `Sing`, `Wave`, `Hurt` and `Throw` |
 
-Clips animate in place. The simulation owns movement, turning and collision.
+## Checking the result in the game
 
-The credits play `Greeting` from 10 to 16 seconds on each pass. Its four swim strokes match the glide at both ends. Edit the arm keys in `greeting_arm` in seconds from the start of the clip. The right palm waves first, then the hands draw in at the fastest point of the turn around frame 132. The route, spin and smile timing live in `presentation.rs`. Keep this presentation clip outside the nine gameplay contact tracks. Run `./tools/run.sh --capture-hr-credits` to check the close pass with the Croatian text.
-
-The reading screens use an orthographic camera at Z = 36. Apply the same depth scale to the swimmer and the school. Keep the opaque backdrop and distant silhouettes behind the full tail at the deepest bend. On the way out Sabrina should pass below the right lintel and behind its column. To inspect the entire loop at 15 fps, set `SABRINA_CAPTURE_FRAMES` to an empty output directory when running the credits capture.
-
-Keep the crystal release at frame 33 of the 48-frame Throw action, authored at 30 FPS. Casting corrections and exported contacts share the same 30-degree presentation yaw.
-
-Character export writes `sabrina.contacts.json` and regenerates `generated_contacts.rs`. Re-export after changing actions or contact geometry; do not edit generated Rust manually.
+A release build normally reads its embedded assets. To see fresh exports without rebuilding, point `SABRINA_ASSETS` at the local asset directory. For example:
 
 ```sh
-python3 tools/export_rust_contacts.py --check
+SABRINA_ASSETS="$PWD/assets" ./tools/run.sh --capture-pose-face --fullhd
 ```
 
-Keep the rest axes from Root through Head aligned. In `hair.rs`, `HairMotion::sample` tracks turns, rolls, changes in velocity and head rotation. `Water::target` combines the traveling current with drag so the ten springs settle gradually after a stroke. `Water::orientation` adds head rotation and tail lift. `Torso::keep_clear` tests the midpoint and end of each link against the shoulder, waist and moving upper tail while preserving length. Only the game runs these springs. Check the loose ends in `--capture-pose-stroke` and `--capture-pose-idle` after checking the rest pose in Blender.
+The screenshot goes to the system temporary directory as `sabrina-bevy-pose-face.png`. Replace `--capture-pose-face` with another option to check a different view:
 
-Check the transition from swimming to a stop in `--capture-demo`. For a close view of the curls and a full crystal orbit, set `SABRINA_CAPTURE_FRAMES` to an empty directory and run `./tools/run.sh --capture-pose-idle`. Use `--capture-pose-stroke` for sustained swimming. Held poses do not advance the springs.
+| Capture | What to look for |
+|---|---|
+| `--capture-pose-face`, `--capture-pose-face-sing` | Compare the resting face with an open vowel. Append `-left` to either option for the other side. |
+| `--capture-pose-idle`, `--capture-pose-stroke` | Check the curls and braid at rest and during sustained swimming. |
+| `--capture-demo` | Watch the hair settle as Sabrina stops swimming. |
+| `--capture-credits`, `--capture-hr-credits`, `--capture-it-credits` | Check the greeting against the text. Watch the tail clear the backdrop and the swimmer pass behind the right column. |
 
-The rig validator checks deformation, hand travel, cast reach and loop continuity. Elbow thickness must remain within 5% of rest in both cross-section dimensions.
-
-## LODs
-
-After changing fish or reef geometry:
+For a sequence of numbered PNGs, use an empty output directory. Frame capture targets 15 fps and works with the demo, idle, stroke, singing face and credits scenes. This example records one song loop:
 
 ```sh
-blender --background --python tools/blender/export_render_lods.py
+SABRINA_ASSETS="$PWD/assets" SABRINA_CAPTURE_FRAMES="$PWD/target/face-preview/song" \
+  ./tools/run.sh --capture-pose-face-sing --fullhd
+```
+
+## Fish, jellyfish, reef and crystal
+
+Use the character exporter for any fish or jellyfish. Replace `clownfish.blend` in the example with the file you edited. For the reef or crystal, use the corresponding exporter instead.
+
+```sh
+blender --background art/characters/clownfish.blend --python-exit-code 1 --python tools/blender/export_character.py
+blender --background art/environments/reef_ruins.blend --python-exit-code 1 --python tools/blender/export_environment.py
+blender --background art/props/ocean_crystal.blend --python-exit-code 1 --python tools/blender/export_prop.py
+```
+
+After changing a fish or the reef, regenerate the two lower-detail meshes for each asset. The game uses these files in `assets/render_lods/` at smaller screen sizes. They share the original textures, materials and skin.
+
+```sh
+blender --background --python-exit-code 1 --python tools/blender/export_render_lods.py
 python3 tools/validate_render_lods.py
+python3 tools/validate_models.py
 ```
 
-This creates two smaller meshes per asset without changing the source. LODs share the base textures, materials and skin. Regeneration is manual; there is no source-hash tracking.
+### Model checklist
 
-## Keep these contracts
+| Asset | Triangles | Bones | Actions |
+|---|---:|---:|---|
+| Sabrina | 76,302 | 75 | Nine gameplay actions and `Greeting` |
+| Each of the 12 fish models | 7,800 | 6 | `Idle`, `Swim` |
+| Jellyfish | 9,520 | 28 | `Pulse`, `Nibble`, `Drift` |
+| Reef | 150,000 | — | — |
+| Ocean crystal | 3,000 | — | — |
 
-- glTF converts Blender Z-up to Y-up. Sabrina and fish face +X; jellyfish face +Z. Sabrina's runtime scale is 0.88.
-- Preserve `Hand_R`, six connected tail joints, finger and fin chains, and the four [facial morphs](#face) in order. Only `Sabrina_Face` and `Sabrina_Features` may move in them.
-- Keep the two groom primitives and export tangents. Pin the scalp to `Head` and preserve the connected `Hair_0_1` through `Hair_0_10` chain. Leave facial morphs and baked motion off the groom.
-- Fish use `Root`, `Spine`, `Peduncle`, `Caudal`, `Fin_L` and `Fin_R`, with one material surface each.
-- Keep `Jelly_Skin` and `Jelly_Face` separate. Only the skin is translucent.
-- Preserve normals, UVs, vertex colors and normalized weights, with no more than four joint influences per vertex.
-- Sabrina's limits are 78K triangles, 96 bones and 2K textures. Fish textures are limited to 512px; the crystal stays below 3,100 triangles.
+- Keep the armature’s `asset_id`, bone names and action names. Preserve normals, UVs, vertex colors and normalized weights with at most four joints per vertex.
+- Blender uses Z-up and glTF uses Y-up. After export, Sabrina and fish face +X and jellyfish face +Z. The game scales Sabrina to 0.88.
+- Each fish uses one material and six bones: `Root`, `Spine`, `Peduncle`, `Caudal`, `Fin_L` and `Fin_R`. On the jellyfish, keep translucent `Jelly_Skin` separate from opaque `Jelly_Face`.
+- Sabrina’s limits are 78,000 triangles, 96 bones and 2K textures. Each fish can have up to 8,000 triangles and 512 px textures. The jellyfish and crystal are limited to 12,000 and 3,100 triangles respectively.
 
-Check materials, deformation and hair motion in the game, not just Blender. Use captures for close-ups and encounter views.
+## UI artwork and music
 
-UI SVG sources live in `assets/ui/reef/`. Export runtime PNGs with `python3 tools/export_bevy_ui.py`; this requires ImageMagick.
+Edit the interface SVGs in `assets/ui/reef/`. Run `python3 tools/export_bevy_ui.py` with ImageMagick installed to regenerate the PNGs.
+
+The game plays Ogg files from `assets/audio/`. The [MIDI sources](../art/music/) include the 96 BPM exploration loop, the 144 BPM encounter loop and the short cue that plays when jellyfish arrive. To render them again on Debian or Ubuntu:
+
+```sh
+sudo apt install libfluidsynth3 fluid-soundfont-gm ffmpeg python3-venv
+python3 -m venv target/music-env
+target/music-env/bin/pip install -r tools/requirements-music.txt
+target/music-env/bin/python -m tools.render_music \
+  --soundfont /usr/share/sounds/sf2/FluidR3_GM.sf2
+```
+
+See the [asset license](../ASSET_LICENSE.md) for permissions and third-party notices.
